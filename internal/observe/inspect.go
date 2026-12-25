@@ -63,6 +63,9 @@ type Result struct {
 	Built     []string // indexes built on tables that had rows
 	Written   map[string]int64
 	Changes   []catalog.Change
+	// Before and After are the schemas around the step. They are nil for BEGIN and
+	// its relatives, and After is nil if the step failed.
+	Before, After *catalog.Schema
 }
 
 // Inspection is the result of going through a migration step by step.
@@ -362,6 +365,7 @@ func (in *inspector) compareCounters(result *Result, before, after map[string]co
 // compareSchemas notes the changes and the new files. A table with the same
 // number and another file was written anew.
 func (in *inspector) compareSchemas(result *Result, step Step, now *catalog.Schema) {
+	result.Before, result.After = in.schema, now
 	result.Changes = catalog.Diff(in.schema, now)
 	files := map[uint32]bool{}
 	for _, t := range in.schema.Tables {
