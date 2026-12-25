@@ -16,6 +16,7 @@ type typeInfo struct {
 	name   string // of the base type, such as int4
 	sql    string // the type itself, for casts
 	kind   string // typtype: b, e, d, r, c
+	group  string // typcategory: S for text, N for numbers, D for dates
 	base   uint32 // of a domain
 	elem   uint32 // of an array
 	labels int    // of an enum

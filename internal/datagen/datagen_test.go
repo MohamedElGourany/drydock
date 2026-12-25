@@ -195,6 +195,33 @@ func TestChecksItCannotRead(t *testing.T) {
 	recheck(t, c, schema)
 }
 
+// The rows have to survive what the migration demands of them.
+func TestFuture(t *testing.T) {
+	ctx := pgtest.Context(t)
+	const migration = `ALTER TABLE users ADD UNIQUE (name), ALTER age SET NOT NULL, ADD CHECK (age > 17), ADD new int NOT NULL DEFAULT 0;
+		ALTER TABLE orders ALTER code TYPE int USING code::int, ALTER label TYPE varchar(3), ADD FOREIGN KEY (user_id) REFERENCES users`
+	d := pgtest.Database(t, `CREATE TABLE users (id int PRIMARY KEY, name text, age int); CREATE TABLE orders (user_id int, code text, label varchar(40))`)
+	c := pgtest.Connect(t, d)
+	before, err := catalog.Read(ctx, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pgtest.Run(t, c, "BEGIN; "+migration)
+	after, err := catalog.Read(ctx, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pgtest.Run(t, c, "ROLLBACK")
+	data, err := Fill(ctx, c, before, Options{Rows: func(*catalog.Table) int64 { return 500 }, Future: after})
+	if err != nil || len(data.Notes) > 0 {
+		t.Fatalf("%v, %q", err, data.Notes)
+	}
+	pgtest.Run(t, c, migration)
+	if sql, _ := data.NewRow(before.Table("users"), false, 1); strings.Contains(sql, "age") {
+		t.Errorf("the application knows of the new NOT NULL: %s", sql)
+	}
+}
+
 func TestUnknownExpression(t *testing.T) {
 	c := pgtest.Connect(t, pgtest.Database(t, "CREATE TABLE t (a int)"))
 	schema, err := catalog.Read(pgtest.Context(t), c)

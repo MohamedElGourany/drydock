@@ -28,6 +28,10 @@ type Options struct {
 	// Expressions replace the generator of a column, such as orders.code. They are
 	// SQL, in which i is the number of the row.
 	Expressions map[string]string
+	// Future is the schema as the migration will leave it, or nil. The rows are
+	// made to fit its constraints as well. Otherwise, a migration that adds a
+	// unique key would fail on made-up duplicates.
+	Future *catalog.Schema
 }
 
 // Data describes what was generated.
@@ -60,8 +64,10 @@ type filler struct {
 	opt    Options
 	types  map[uint32]typeInfo
 	data   *Data
-	// planned holds the number of rows of tables that are not filled yet.
+	// active are the tables that wait for the ones they refer to.
 	active map[uint32]bool
+	// current is the table that is being planned.
+	current uint32
 }
 
 // Fill inserts rows into every table. The session must be able to do anything
@@ -122,14 +128,14 @@ func cutLast(s, sep string) (string, string, bool) {
 func (f *filler) readTypes(ctx context.Context) error {
 	r, err := f.c.Query(ctx, `SELECT t.oid, CASE WHEN t.typtype = 'd' THEN format_type(t.typbasetype, t.typtypmod) ELSE t.typname::text END,
 		format_type(t.oid, NULL), t.typtype, t.typbasetype, t.typelem, (SELECT count(*) FROM pg_enum e WHERE e.enumtypid = t.oid),
-		(SELECT array_agg(pg_get_expr(o.conbin, 0)) FROM pg_constraint o WHERE o.contypid = t.oid AND o.contype = 'c') FROM pg_type t`)
+		(SELECT array_agg(pg_get_expr(o.conbin, 0)) FROM pg_constraint o WHERE o.contypid = t.oid AND o.contype = 'c'), t.typcategory FROM pg_type t`)
 	if err != nil {
 		return err
 	}
 	f.types = map[uint32]typeInfo{}
 	for _, row := range r.Rows {
 		t := typeInfo{oid: uint32(row.Int(0)), name: row.String(1), sql: row.String(2), kind: row.String(3), base: uint32(row.Int(4)),
-			elem: uint32(row.Int(5)), labels: int(row.Int(6)), checks: row.Strings(7)}
+			elem: uint32(row.Int(5)), labels: int(row.Int(6)), checks: row.Strings(7), group: row.String(8)}
 		f.types[t.oid] = t
 	}
 	return nil
@@ -149,6 +155,7 @@ func (f *filler) fill(ctx context.Context, t *catalog.Table) error {
 			}
 		}
 	}
+	t = f.withFuture(t)
 	d := &tableData{table: t, exprs: map[int]func(string) string{}, computed: true}
 	r, err := f.c.Query(ctx, "SELECT count(*) FROM "+t.SQL())
 	if err != nil {
@@ -193,6 +200,7 @@ type digit struct {
 // plan decides how to compute each column. It returns the reason if there is no way.
 func (f *filler) plan(d *tableData) string {
 	t := d.table
+	f.current = t.OID
 	var checks []string
 	for _, c := range t.Constraints {
 		if c.Type == "c" {
@@ -219,7 +227,7 @@ func (f *filler) plan(d *tableData) string {
 			continue
 		}
 		known := shape(f.opt.Stats, t, c)
-		g, ok := f.forType(c, known.Width)
+		g, ok := f.forType(f.valueType(c), known.Width)
 		if !ok {
 			if c.NotNull && c.Default == "" {
 				return fmt.Sprintf("the column %s has the type %s, for which there is no generator", c.Name, c.Type)
@@ -227,6 +235,7 @@ func (f *filler) plan(d *tableData) string {
 			d.exprs[c.Num] = func(string) string { return cmpOr(c.Default, "NULL") }
 			continue
 		}
+		g.expr = "(" + g.expr + ")::" + c.Type
 		if h := readChecks(c.Name, checks); len(checks) > 0 {
 			before := g
 			if g = h.apply(g, isNumber(f.types[c.TypeOID].name)); g != before {
@@ -588,7 +597,11 @@ func (d *Data) NewRow(t *catalog.Table, all bool, nth int64) (string, bool) {
 		return "", false
 	}
 	var columns []*catalog.Column
-	for _, c := range td.columns() {
+	for _, made := range td.columns() {
+		c := t.ColumnAt(made.Num) // without what the migration is going to demand
+		if c == nil {
+			continue
+		}
 		if c.Identity != "" || nextval.MatchString(c.Default) || !all && (!c.NotNull || c.Default != "") {
 			continue
 		}
