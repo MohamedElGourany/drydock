@@ -24,8 +24,6 @@ const (
 	namePrefix = "drydock_"
 	// MinVersion is the oldest major version that is supported.
 	MinVersion = 14
-	// objectInUse is what CREATE DATABASE says while someone uses the template.
-	objectInUse = "55006"
 )
 
 // Options for a temporary server.
@@ -109,17 +107,9 @@ func (s *Server) Create(ctx context.Context, from *Scratch) (*Scratch, error) {
 	s.mu.Lock()
 	s.scratch[d.name] = d
 	s.mu.Unlock()
-	for attempt := 0; ; attempt++ {
-		_, err = c.Exec(ctx, sql)
-		// A session that was just closed can linger on the server for a moment.
-		if pgwire.Code(err) != objectInUse || attempt == 100 {
-			break
-		}
-		select {
-		case <-ctx.Done():
-		case <-time.After(50 * time.Millisecond):
-		}
-	}
+	// Sessions that were just closed can linger on the template for a moment. The
+	// server waits up to five seconds for them.
+	_, err = c.Exec(ctx, sql)
 	if err == nil {
 		_, err = c.Exec(ctx, "COMMENT ON DATABASE "+d.name+" IS '"+d.mark+"'")
 	}

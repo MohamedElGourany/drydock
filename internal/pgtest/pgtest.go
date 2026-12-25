@@ -81,7 +81,9 @@ func Database(t testing.TB, sql string) *cluster.Scratch {
 		}
 	})
 	if sql != "" {
-		Run(t, Connect(t, d), sql)
+		c := Connect(t, d)
+		Run(t, c, sql)
+		c.Close()
 	}
 	return d
 }
