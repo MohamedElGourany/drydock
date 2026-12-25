@@ -1,0 +1,5 @@
+/bin/
+/drydock
+/out/
+*.test
+*.out
