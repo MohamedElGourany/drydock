@@ -70,7 +70,7 @@ func read(ctx context.Context, c *pgwire.Conn) (*Schema, error) {
 			|| CASE WHEN c.relkind = 'm' THEN ' AS ' || pg_get_viewdef(c.oid) ELSE '' END,
 			CASE WHEN c.relispartition THEN i.inhparent END, pg_get_expr(c.relpartbound, c.oid),
 			CASE WHEN c.relkind = 'p' THEN pg_get_partkeydef(c.oid) END,
-			pg_relation_filenode(c.oid), pg_table_size(c.oid)
+			pg_relation_filenode(c.oid), pg_table_size(c.oid), CASE WHEN c.relispartition THEN pg_get_partition_constraintdef(c.oid) END
 			FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
 			LEFT JOIN pg_inherits i ON i.inhrelid = c.oid AND c.relispartition
 			LEFT JOIN pg_tablespace s ON s.oid = c.reltablespace
@@ -78,7 +78,7 @@ func read(ctx context.Context, c *pgwire.Conn) (*Schema, error) {
 			func(row pgwire.Row) {
 				t := &Table{OID: uint32(row.Int(0)), Schema: row.String(1), Name: row.String(2), Kind: row.String(3), Owner: row.String(4),
 					Extra: row.String(5), Parent: uint32(row.Int(6)), Bound: row.String(7), PartitionKey: row.String(8),
-					File: uint32(row.Int(9)), Bytes: row.Int(10)}
+					File: uint32(row.Int(9)), Bytes: row.Int(10), Belongs: row.String(11)}
 				s.Tables = append(s.Tables, t)
 				s.byOID[t.OID] = t
 			}},

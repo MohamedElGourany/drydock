@@ -44,6 +44,7 @@ type Table struct {
 	Parent       uint32 // of a partition
 	Bound        string // of a partition: FOR VALUES ...
 	PartitionKey string // of a partitioned table: RANGE (created_at)
+	Belongs      string // of a partition: the condition that its rows meet
 
 	Columns     []*Column
 	Constraints []*Constraint
@@ -249,6 +250,15 @@ func (c *Column) describe() string {
 		s += " DEFAULT " + c.Default
 	}
 	return s + c.Extra
+}
+
+// Definition is the column as it is written in CREATE TABLE, or "" if it has
+// settings that cannot be written there.
+func (c *Column) Definition() string {
+	if c.Extra != "" {
+		return ""
+	}
+	return c.describe()
 }
 
 func (t *Table) describe() string {

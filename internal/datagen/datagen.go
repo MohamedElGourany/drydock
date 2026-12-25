@@ -238,7 +238,7 @@ func (f *filler) plan(d *tableData) string {
 		g.expr = "(" + g.expr + ")::" + c.Type
 		if h := readChecks(c.Name, checks); len(checks) > 0 {
 			before := g
-			if g = h.apply(g, isNumber(f.types[c.TypeOID].name)); g != before {
+			if g = h.apply(g, f.types[c.TypeOID].name); g != before {
 				g.expr = "(" + g.expr + ")::" + c.Type
 			}
 		}
@@ -251,6 +251,9 @@ func (f *filler) plan(d *tableData) string {
 		}
 		// Unless it has to be unique, a column takes its values in no order.
 		values := spread(known.Distinct, d.rows, g.size)
+		if g.size == 1 {
+			values = d.rows // a range of dates, which cannot tell rows apart
+		}
 		use(func(row string) string { return scattered(row, c.Num, values) })
 		digits[c.Num] = &digit{size: g.size, set: use, free: g.size == 0 || g.size > d.offset+d.rows}
 	}

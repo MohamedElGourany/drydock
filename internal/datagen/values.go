@@ -75,7 +75,7 @@ func (f *filler) forInfo(t typeInfo, name string, limit, scale, width int) (gene
 		g, ok := f.forInfo(base, name, limit, scale, width)
 		if ok && len(t.checks) > 0 {
 			hint := readChecks("value", t.checks)
-			g = hint.apply(g, isNumber(base.name))
+			g = hint.apply(g, base.name)
 		}
 		return g, ok
 	}
@@ -192,6 +192,7 @@ func textGenerator(name string, limit, width int) generator {
 type hint struct {
 	values           []string // SQL literals
 	low, high        *float64
+	from, until      string // literals of dates
 	minChars, maxLen int
 }
 
@@ -200,6 +201,7 @@ var (
 	listPattern    = regexp.MustCompile(`^(\S+) = ANY (?:ARRAY)?\[(.*)\]$`)
 	equalPattern   = regexp.MustCompile(`^(\S+) = ('(?:[^']|'')*')$`)
 	comparePattern = regexp.MustCompile(`^(\S+) (<=|>=|<|>) '?(-?\d+(?:\.\d+)?)'?$`)
+	datePattern    = regexp.MustCompile(`^(\S+) (<=|>=|<|>) ('\d{4}-\d\d-\d\d[^']*')$`)
 	lengthPattern  = regexp.MustCompile(`^(?:char_length|character_length|length) (\S+) (<=|>=|<|>|=) (\d+)$`)
 )
 
@@ -235,6 +237,12 @@ func readChecks(column string, checks []string) hint {
 						h.high = &value
 					case "<=":
 						h.high = &value
+					}
+				} else if m := datePattern.FindStringSubmatch(a); m != nil && sameName(m[1], column) {
+					if m[2][0] == '>' {
+						h.from = m[3]
+					} else {
+						h.until = m[3]
 					}
 				} else if m := lengthPattern.FindStringSubmatch(a); m != nil && sameName(m[1], column) {
 					n, _ := strconv.Atoi(m[3])
@@ -301,7 +309,8 @@ func splitLiterals(s string) []string {
 }
 
 // apply narrows a generator down to what the checks allow.
-func (h hint) apply(g generator, number bool) generator {
+func (h hint) apply(g generator, kind string) generator {
+	number := isNumber(kind)
 	switch {
 	case len(h.values) > 0:
 		return generator{fmt.Sprintf("(ARRAY[%s])[1 + (%%s - 1) %% %d]", strings.Join(h.values, ", "), len(h.values)), int64(len(h.values))}
@@ -323,6 +332,8 @@ func (h hint) apply(g generator, number bool) generator {
 			number = fmt.Sprintf("(%d + (%%s - 1) %% %d)", low, size)
 		}
 		return generator{number, size}
+	case h.from+h.until != "" && strings.HasPrefix(kind, "timestamp"), h.from+h.until != "" && kind == "date":
+		return generator{between(kind, cmpOr(h.from, "MINVALUE"), cmpOr(h.until, "MAXVALUE")), 1}
 	case h.minChars > 0 || h.maxLen > 0:
 		width := max(h.minChars, min(h.maxLen, 12))
 		size := int64(0)

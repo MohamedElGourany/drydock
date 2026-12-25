@@ -48,6 +48,10 @@ func (f *filler) withFuture(t *catalog.Table) *catalog.Table {
 			merged.Constraints = append(merged.Constraints, c)
 		}
 	}
+	if t.Parent == 0 && next.Parent != 0 && next.Belongs != "" {
+		// It becomes a partition, so its rows have to fit there.
+		merged.Constraints = append(merged.Constraints, &catalog.Constraint{Name: "bound", Type: "c", Expression: next.Belongs})
+	}
 	for _, i := range next.Indexes {
 		known := slices.ContainsFunc(t.Indexes, func(old *catalog.Index) bool { return old.OID == i.OID })
 		if !known && exist(t, i.Columns) {
