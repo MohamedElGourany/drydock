@@ -28,7 +28,9 @@ func Read(ctx context.Context, c *pgwire.Conn) (*Schema, error) {
 		return nil, err
 	}
 	path := r.Rows[0].String(0)
-	const set = "SELECT set_config('search_path', $1, false)"
+	// Inside a transaction, the setting is local, so that a SET LOCAL of the
+	// migration does not outlive the transaction because of us.
+	set := fmt.Sprintf("SELECT set_config('search_path', $1, %v)", c.InTransaction())
 	if _, err := c.Query(ctx, set, ""); err != nil {
 		return nil, err
 	}
