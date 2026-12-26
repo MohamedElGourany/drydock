@@ -223,6 +223,23 @@ func TestReversal(t *testing.T) {
 	}
 }
 
+func TestNothingIsLeftOnTheServer(t *testing.T) {
+	c := pgtest.Connect(t, pgtest.Database(t, ""))
+	databases := func() int64 {
+		return pgtest.Run(t, c, `SELECT count(*) FROM pg_database WHERE datname LIKE 'drydock\_%'`).Rows[0].Int(0)
+	}
+	before := databases()
+	m := migration(t, "m", "CREATE INDEX ON logs (at)")
+	m.Down, m.HasDown = split(t, "DROP INDEX logs_at_idx"), true
+	opt := quick(t, m, migration(t, "next", "ALTER TABLE users ADD x int"))
+	opt.WithoutAdvice = false
+	run(t, opt)
+	run(t, quick(t, migration(t, "fails", "SELECT nothing")))
+	if after := databases(); after != before {
+		t.Errorf("there were %d databases, and now there are %d", before, after)
+	}
+}
+
 func TestMissingRolesAreCreated(t *testing.T) {
 	if !pgtest.Server(t).Own() {
 		t.Skip("only on a temporary server")

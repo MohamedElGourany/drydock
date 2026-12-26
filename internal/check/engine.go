@@ -100,6 +100,12 @@ func Run(ctx context.Context, srv *cluster.Server, opt Options) (*Report, error)
 		}
 	}
 	e := &engine{ctx: ctx, srv: srv, opt: opt}
+	defer func() {
+		// If this fails, closing the server tries again.
+		if e.state != nil {
+			e.state.Drop(context.WithoutCancel(ctx))
+		}
+	}()
 	report := &Report{Version: 1, ServerVersion: srv.Version(), Sizes: opt.Sizes, Limit: float64(opt.MaxBlocking.Microseconds()) / 1000, AssumedRows: opt.AssumedRows}
 	opt.Progress("Building the schema")
 	if err := e.advance(func(c *pgwire.Conn) error {

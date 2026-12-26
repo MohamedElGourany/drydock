@@ -125,8 +125,6 @@ func (s *Server) Close() error {
 	if s.local != nil {
 		return s.local.stop()
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
 	s.mu.Lock()
 	var left []*Scratch
 	for _, d := range s.scratch {
@@ -135,7 +133,10 @@ func (s *Server) Close() error {
 	s.mu.Unlock()
 	var errs []error
 	for _, d := range left {
+		// Dropping one can take a while on a busy server, but not forever.
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		errs = append(errs, d.Drop(ctx))
+		cancel()
 	}
 	return errors.Join(errs...)
 }
