@@ -139,7 +139,7 @@ There are recipes for indexes (also on partitions), unique, foreign, primary and
 The recipes are well known. The point is that a version is only shown after it has passed these tests:
 
 - It leaves the same schema as the original, compared object by object, and the same content in every column.
-- It holds no lock for longer than the limit that keeps queries out.
+- It takes no lock that keeps queries out for longer than the limit.
 - Next to an application, no query waits for longer than the limit.
 - If a trigger keeps two columns in step, rows written between the steps end up right.
 - If a rename needs a deployment in between, the queries of the old code still work before it.

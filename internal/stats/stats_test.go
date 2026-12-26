@@ -34,13 +34,23 @@ func configOf(t *testing.T, name string) pgwire.Config {
 
 func TestTake(t *testing.T) {
 	d := pgtest.Database(t, `CREATE SCHEMA sales; CREATE TABLE sales.orders (id int PRIMARY KEY, secret text);
-		INSERT INTO sales.orders SELECT i, CASE WHEN i % 2 = 0 THEN 'top secret value' END FROM generate_series(1, 1000) i; ANALYZE`)
+		INSERT INTO sales.orders SELECT i, CASE WHEN i % 2 = 0 THEN 'top secret value' END FROM generate_series(1, 1000) i;
+		CREATE TABLE parts (id int) PARTITION BY RANGE (id); CREATE TABLE part_1 PARTITION OF parts FOR VALUES FROM (0) TO (400) PARTITION BY RANGE (id);
+		CREATE TABLE part_1_1 PARTITION OF part_1 FOR VALUES FROM (0) TO (400); CREATE TABLE part_2 PARTITION OF parts FOR VALUES FROM (400) TO (2000);
+		INSERT INTO parts SELECT generate_series(1, 1000); ANALYZE part_1_1; ANALYZE part_2; ANALYZE sales.orders; CREATE TABLE fresh (id int)`)
 	s, err := Take(pgtest.Context(t), configOf(t, d.Name()), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if rows, ok := s.Rows("sales", "orders"); !ok || rows != 1000 {
 		t.Errorf("got %d rows, %v", rows, ok)
+	}
+	// Only the partitions were analyzed, as autovacuum does it.
+	if rows, ok := s.Rows("public", "parts"); !ok || rows != 1000 {
+		t.Errorf("the partitioned table has %d rows, %v", rows, ok)
+	}
+	if rows, ok := s.Rows("public", "fresh"); ok {
+		t.Errorf("a table that was never analyzed has %d rows", rows)
 	}
 	if c, ok := s.Column("sales", "orders", "secret"); !ok || c.NullFraction != 0.5 || c.Distinct != 1 || c.Width < 16 {
 		t.Errorf("got %+v", c)

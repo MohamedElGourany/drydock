@@ -70,14 +70,23 @@ func Take(ctx context.Context, cfg pgwire.Config, maxQueries int) (*Stats, error
 		return nil, err
 	}
 	s := &Stats{Version: fileVersion, Taken: time.Now().UTC().Truncate(time.Second), ServerVersion: c.Param("server_version"), Tables: map[string]Table{}}
-	r, err := c.Query(ctx, `SELECT n.nspname || '.' || c.relname, greatest(c.reltuples, 0)::bigint, c.relpages::bigint * current_setting('block_size')::int
-		FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-		WHERE c.relkind IN ('r', 'p', 'm') AND n.nspname NOT LIKE 'pg\_%' AND n.nspname <> 'information_schema' ORDER BY 1`)
+	// Autovacuum does not analyze partitioned tables, so their size is the sum of
+	// the partitions. A table that was never analyzed is left out, because -1 only
+	// means that nobody knows.
+	r, err := c.Query(ctx, `WITH RECURSIVE part(root, oid) AS (
+			SELECT oid, oid FROM pg_catalog.pg_class WHERE relkind IN ('r', 'p', 'm')
+			UNION ALL SELECT p.root, i.inhrelid FROM part p JOIN pg_catalog.pg_inherits i ON i.inhparent = p.oid
+				JOIN pg_catalog.pg_class child ON child.oid = i.inhrelid AND child.relispartition)
+		SELECT n.nspname || '.' || t.relname, sum(c.reltuples)::bigint, sum(c.relpages)::bigint * current_setting('block_size')::int
+		FROM part JOIN pg_catalog.pg_class t ON t.oid = part.root JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace
+		JOIN pg_catalog.pg_class c ON c.oid = part.oid AND c.relkind <> 'p'
+		WHERE c.reltuples >= 0 AND n.nspname NOT LIKE 'pg\_%' AND n.nspname <> 'information_schema'
+		GROUP BY 1 ORDER BY 1`)
 	if err != nil {
 		return nil, err
 	}
 	for _, row := range r.Rows {
-		s.Tables[row.String(0)] = Table{Rows: row.Int(1), Bytes: row.Int(2), Columns: map[string]Column{}}
+		s.Tables[row.String(0)] = Table{Rows: row.Int(1), Bytes: row.Int(2)}
 	}
 	r, err = c.Query(ctx, `SELECT schemaname || '.' || tablename, attname, null_frac, n_distinct, avg_width
 		FROM pg_catalog.pg_stats WHERE schemaname NOT LIKE 'pg\_%' AND schemaname <> 'information_schema'
@@ -87,6 +96,10 @@ func Take(ctx context.Context, cfg pgwire.Config, maxQueries int) (*Stats, error
 	}
 	for _, row := range r.Rows {
 		if t, ok := s.Tables[row.String(0)]; ok {
+			if t.Columns == nil {
+				t.Columns = map[string]Column{}
+				s.Tables[row.String(0)] = t
+			}
 			t.Columns[row.String(1)] = Column{NullFraction: row.Float(2), Distinct: row.Float(3), Width: int(row.Int(4))}
 		}
 	}

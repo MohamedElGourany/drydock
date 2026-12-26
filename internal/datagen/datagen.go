@@ -9,6 +9,7 @@ package datagen
 import (
 	"context"
 	"fmt"
+	"maps"
 	"math"
 	"regexp"
 	"slices"
@@ -77,10 +78,11 @@ func Fill(ctx context.Context, c *pgwire.Conn, schema *catalog.Schema, opt Optio
 	if err := f.readTypes(ctx); err != nil {
 		return nil, err
 	}
-	for name := range opt.Expressions {
+	for _, name := range slices.Sorted(maps.Keys(opt.Expressions)) {
 		table, column, _ := cutLast(name, ".")
 		if t := schema.Table(table); t == nil || t.Column(column) == nil {
-			return nil, fmt.Errorf("there is an expression for %s, but no such column", name)
+			// It may be for a column that comes later, or is gone already.
+			f.note("There is an expression for %s in the configuration, but no such column at this point.", name)
 		}
 	}
 	// As a replica, the session fires no triggers and checks no foreign keys. The

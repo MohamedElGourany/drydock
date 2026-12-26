@@ -227,13 +227,9 @@ func TestFuture(t *testing.T) {
 }
 
 func TestUnknownExpression(t *testing.T) {
-	c := pgtest.Connect(t, pgtest.Database(t, "CREATE TABLE t (a int)"))
-	schema, err := catalog.Read(pgtest.Context(t), c)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Fill(pgtest.Context(t), c, schema, Options{Expressions: map[string]string{"t.b": "1"}}); err == nil {
-		t.Error("an expression for a column that does not exist was accepted")
+	_, schema, data := fill(t, "CREATE TABLE t (a int)", Options{Expressions: map[string]string{"t.b": "1"}})
+	if len(data.Notes) != 1 || !strings.Contains(data.Notes[0], "t.b") || data.Rows(schema.Table("t")) != 500 {
+		t.Errorf("notes: %q", data.Notes)
 	}
 }
 
