@@ -274,7 +274,7 @@ func (in *inspector) alone(ctx context.Context, i int) (*Result, error) {
 			}
 		}
 	}
-	sortLocks(result.Locks)
+	SortLocks(result.Locks)
 	after, err := in.flushedCounters(ctx)
 	if err != nil {
 		return nil, err
@@ -302,13 +302,14 @@ func (in *inspector) newLocks(ctx context.Context, result *Result) error {
 			result.Locks = append(result.Locks, lock)
 		}
 	}
-	sortLocks(result.Locks)
+	SortLocks(result.Locks)
 	in.held = slices.Concat(in.held, result.Locks)
 	result.Held = in.held
 	return nil
 }
 
-func sortLocks(locks []Lock) {
+// SortLocks puts the strongest first.
+func SortLocks(locks []Lock) {
 	slices.SortFunc(locks, func(a, b Lock) int {
 		if a.Mode != b.Mode {
 			return int(b.Mode - a.Mode)

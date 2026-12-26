@@ -130,6 +130,17 @@ func TestFailingInATransaction(t *testing.T) {
 	}
 }
 
+// On an empty table, it is over too quickly for its locks to be seen.
+func TestStatementsOutsideOfTransactionsNameTheirTables(t *testing.T) {
+	for _, sql := range []string{"VACUUM FULL logs", "REINDEX INDEX CONCURRENTLY logs_pkey"} {
+		m := run(t, quick(t, source.Migration{Name: "m", Up: split(t, sql)})).Migrations[0]
+		if s := m.Statements[0]; len(m.Tables) != 1 || m.Tables[0].Name != "logs" || !s.Estimate.Grows || s.Estimate.Rows != DefaultAssumedRows ||
+			len(s.Locks) == 0 || s.Locks[0].Table != "logs" {
+			t.Errorf("%s: tables %+v, estimate %+v, locks %+v", sql, m.Tables, s.Estimate, s.Locks)
+		}
+	}
+}
+
 func TestMigrationsThatFail(t *testing.T) {
 	broken := migration(t, "broken", "ALTER TABLE orders ADD x int; ALTER TABLE nothing ADD x int")
 	report := run(t, quick(t, broken, migration(t, "next", "SELECT 1")))

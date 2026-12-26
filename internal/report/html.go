@@ -34,6 +34,7 @@ var page = template.Must(template.New("report").Funcs(template.FuncMap{
 	"duration": check.Duration,
 	"range":    check.Range,
 	"facts":    Facts,
+	"failures": Failures,
 	"mode": func(m check.MigrationReport) string {
 		s := Transaction(m)
 		return strings.ToUpper(s[:min(1, len(s))]) + s[min(1, len(s)):]

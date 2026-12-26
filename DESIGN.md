@@ -25,7 +25,7 @@ One run cannot answer all. Stopping after each statement is exact and ruins the 
 
 A statement that would be its own transaction is put into one by hand, and the run stops before the `COMMIT`. Locks on tables are kept until the end of the transaction, so at this point *everything* the statement locked is still there to see in `pg_locks`, from another session. Nothing depends on being quick enough.
 
-The exceptions are statements that manage transactions themselves, such as `CREATE INDEX CONCURRENTLY`. They are watched with a sample every 2 ms. For these, a shorter lock can be missed. The queue run makes up for a part of that: with a long transaction in the way, `CONCURRENTLY` stands still in the middle, and the queries show that nobody waits behind it.
+The exceptions are statements that manage transactions themselves, such as `CREATE INDEX CONCURRENTLY`. They are watched with a sample every 2 ms, here and again in the load run, where they take longer. For these, a shorter lock can be missed. The queue run makes up for a part of that: with a long transaction in the way, `CONCURRENTLY` stands still in the middle, and the queries show that nobody waits behind it.
 
 Only relations that were committed before the migration count. They are looked up from the other session, which cannot see anything else. So locks on a new table never lead to a finding.
 

@@ -130,6 +130,9 @@ func writeSafe(w io.Writer, s style, m check.MigrationReport) {
 		for _, g := range safe.Gaps {
 			fmt.Fprintf(w, "    %s\n", wrap(fmt.Sprintf("Statement %d: %s.", g.Statement, printable(g.Reason)), 4, textWidth))
 		}
+		for _, reason := range Failures(safe) {
+			fmt.Fprintf(w, "    %s\n", wrap(printable(reason), 4, textWidth))
+		}
 		return
 	case "better":
 		fmt.Fprintf(w, "\n  %s\n\n", s.bold("A better version, tested, but not without problems:"))
@@ -160,6 +163,20 @@ func writeSafe(w io.Writer, s style, m check.MigrationReport) {
 	for _, g := range safe.Gaps {
 		fmt.Fprintf(w, "        %s\n", wrap(fmt.Sprintf("Statement %d stays as it is: %s.", g.Statement, printable(g.Reason)), 8, textWidth))
 	}
+}
+
+// Failures lists why a version did not pass, if there is no better reason.
+func Failures(s *check.SafeReport) []string {
+	var list []string
+	if len(s.Gaps) > 0 {
+		return nil
+	}
+	for _, c := range s.Checks {
+		if !c.Passed {
+			list = append(list, c.Text)
+		}
+	}
+	return list
 }
 
 // Transaction says how the statements of a migration ran.

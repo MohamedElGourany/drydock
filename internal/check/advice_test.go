@@ -90,6 +90,7 @@ func TestEveryRecipe(t *testing.T) {
 		{"reindex", "REINDEX TABLE orders", "REINDEX TABLE CONCURRENTLY", "safe"},
 		{"in a DO block", "DO $$ BEGIN EXECUTE 'ALTER TABLE users ALTER ' || 'age SET NOT NULL'; END $$", "users_age_present", "safe"},
 		{"early lock, late work", "ALTER TABLE users ADD x int; CREATE INDEX i ON orders (note)", "lock_timeout", "safe"},
+		{"update behind another lock", "ALTER TABLE orders ADD x int; UPDATE orders SET note = 'x'", "BETWEEN batch_first AND batch_last", "safe"},
 		{"stored generated column", "ALTER TABLE orders ADD double int GENERATED ALWAYS AS (total * 2) STORED", "", "failed"},
 	}
 	for _, test := range tests {

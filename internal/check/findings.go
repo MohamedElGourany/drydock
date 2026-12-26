@@ -143,7 +143,7 @@ func (j *job) findings(ev *evaluation) []Finding {
 	j.rowLocks(ev, limit, add)
 	j.schemaFindings(ev, add)
 	for _, t := range j.touched {
-		if have, _ := j.production(t); have > 0 && j.bases[0].data.Rows(t) == 0 && t.Kind != "m" {
+		if have, _ := j.production(t); have > 0 && j.bases[0].data.Rows(t) == 0 && t.Kind != "m" && len(t.Columns) > 0 {
 			add(Finding{Rule: NotMeasured, Level: Warning, Table: t.String(), Title: fmt.Sprintf("%s could not be filled with rows", t),
 				Detail: "So the times for it say nothing. The notes say why, and an expression for a column in the configuration may help."})
 		}

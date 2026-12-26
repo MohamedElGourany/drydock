@@ -313,7 +313,7 @@ func (j *job) discover() (plan observe.Plan, in *observe.Inspection, stop bool, 
 	}
 	j.future = in.After
 	j.report.Prechecks = prechecks(in.Before, in.After)
-	j.findTouched(in)
+	j.findTouched(plan, in)
 	return plan, in, false, nil
 }
 
@@ -339,9 +339,37 @@ func root(s *catalog.Schema, t *catalog.Table) *catalog.Table {
 	return t
 }
 
-func (j *job) findTouched(in *observe.Inspection) {
+// named returns the tables whose name, or that of one of their indexes, appears in
+// a statement.
+func named(s *catalog.Schema, sql string) []*catalog.Table {
+	words := map[string]bool{}
+	for _, w := range sqltext.Words(sql, 0) {
+		if name, quoted := strings.CutPrefix(w, `"`); quoted {
+			words[strings.ReplaceAll(strings.TrimSuffix(name, `"`), `""`, `"`)] = true
+		} else {
+			words[strings.ToLower(w)] = true
+		}
+	}
+	var tables []*catalog.Table
+	for _, t := range s.Tables {
+		if words[t.Name] || slices.ContainsFunc(t.Indexes, func(i *catalog.Index) bool { return words[i.Name] }) {
+			tables = append(tables, t)
+		}
+	}
+	return tables
+}
+
+func (j *job) findTouched(plan observe.Plan, in *observe.Inspection) {
 	strongest := map[uint32]lockmode.Mode{}
 	for _, r := range in.Results {
+		if r.Alone {
+			// On an empty table, such a statement is over before anyone can see its
+			// locks. So the tables that it names count as well.
+			for _, t := range named(in.Before, plan.Steps[r.Step].SQL) {
+				oid := root(in.Before, t).OID
+				strongest[oid] = max(strongest[oid], lockmode.ShareUpdateExclusive)
+			}
+		}
 		for _, l := range r.Locks {
 			if t := in.Before.Table(l.Table); t != nil && l.Mode > lockmode.AccessShare {
 				oid := root(in.Before, t).OID
@@ -546,6 +574,7 @@ func (j *job) evaluate(parts []observe.Plan, say func(string)) (*evaluation, err
 	}); err != nil {
 		return nil, err
 	}
+	ev.addSampledLocks()
 	if bystanders := j.bystanders(ev); len(bystanders) > 0 {
 		say("running it while a long transaction is open")
 		if err := j.copyOf(small, func(d *cluster.Scratch) (err error) {
@@ -556,6 +585,32 @@ func (j *job) evaluate(parts []observe.Plan, say func(string)) (*evaluation, err
 		}
 	}
 	return ev, nil
+}
+
+// addSampledLocks completes the locks of statements that run outside of a
+// transaction. With the few rows of the inspection, they can be over before a
+// sample is taken. With many rows next to an application, they are not.
+func (ev *evaluation) addSampledLocks() {
+	for i := range ev.in.Results {
+		r := &ev.in.Results[i]
+		at := slices.IndexFunc(ev.load.Steps, func(s observe.StepSpan) bool { return s.Step == r.Step })
+		if !r.Alone || at < 0 {
+			continue
+		}
+		step := ev.load.Steps[at]
+		for _, l := range ev.load.Locks {
+			known := slices.ContainsFunc(r.Locks, func(have observe.Lock) bool { return have.Relation == l.Table && have.Mode == l.Mode })
+			if l.Waiting || known || l.Table == "" || l.Start > step.End || l.End < step.Start {
+				continue
+			}
+			// Between two statements, a sample can catch the lock of the one before. A
+			// table lock of its own lies inside of the step for the most part.
+			if middle := (l.Start + l.End) / 2; middle >= step.Start && middle <= step.End {
+				r.Locks = append(r.Locks, observe.Lock{Relation: l.Table, Table: l.Table, Mode: l.Mode, Since: r.Step})
+			}
+		}
+		observe.SortLocks(r.Locks)
+	}
 }
 
 func (j *job) measure(ev *evaluation, b *base, digest bool) error {

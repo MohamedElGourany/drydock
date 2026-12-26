@@ -77,7 +77,7 @@
 <p>Run it outside of a transaction, so that each step ends before the next one begins.{{if gt .Phases 1}} It has two parts. The second one has to wait until no running code uses the old names.{{end}}</p>
 <pre class="safe" tabindex="0">{{trim .SQL}}</pre>
 {{else}}<h3>There is no safer version that passed the tests</h3>
-{{range .Gaps}}<p>Statement {{.Statement}}: {{clean .Reason}}.</p>{{end}}
+{{range .Gaps}}<p>Statement {{.Statement}}: {{clean .Reason}}.</p>{{end}}{{range failures .}}<p>{{clean .}}</p>{{end}}
 {{end}}{{end}}
 
 {{with .Reversal}}{{if and .Works .SchemaSame (not .LostValues)}}<h3>The way back works</h3><p>Up, down and up again gave the same schema and the same data.</p>{{end}}{{end}}

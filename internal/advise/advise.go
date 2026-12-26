@@ -184,7 +184,7 @@ func (b *builder) addTimeouts() {
 func (b *builder) rewrite(sql string, words []string, r observe.Result) {
 	first := words[0]
 	switch {
-	case (first == "UPDATE" || first == "DELETE") && slices.ContainsFunc(r.Blocked, func(q observe.Blocked) bool { return q.Rows }):
+	case (first == "UPDATE" || first == "DELETE") && writesMany(r):
 		b.batch(sql, r)
 		return
 	case first == "REINDEX" && !r.Alone:
@@ -231,6 +231,17 @@ func (b *builder) rewrite(sql string, words []string, r observe.Result) {
 	} else {
 		b.add("", sql)
 	}
+}
+
+// writesMany tells if a statement changed more than a few rows of a table that was
+// there before. That is also seen if a lock on the table hides the locks on rows.
+func writesMany(r observe.Result) bool {
+	for table, n := range r.Written {
+		if n > 10 && r.Before.Table(table) != nil {
+			return true
+		}
+	}
+	return false
 }
 
 func reindexObject(words []string) string {
