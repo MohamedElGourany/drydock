@@ -20,7 +20,7 @@ func TestMain(m *testing.M) {
 	if dsn := os.Getenv(pgtest.ServerEnv); dsn != "" {
 		os.Setenv("DRYDOCK_SERVER", dsn)
 	}
-	os.Exit(m.Run())
+	pgtest.Main(m)
 }
 
 // project makes a folder with migrations and goes there.
@@ -179,9 +179,36 @@ func TestMistakesOnTheCommandLine(t *testing.T) {
 	}
 }
 
+func TestExitCodes(t *testing.T) {
+	for _, test := range []struct {
+		args string
+		code int
+		says string
+	}{
+		{"rules", 0, ""},
+		{"check -h", 0, "usage: drydock check"},
+		{"check nowhere", exitTrouble, "drydock: stat nowhere: no such file"},
+	} {
+		var out, problems bytes.Buffer
+		if code := execute(strings.Fields(test.args), &out, &problems); code != test.code || !strings.Contains(problems.String(), test.says) {
+			t.Errorf("%s: exit code %d, %q", test.args, code, problems.String())
+		}
+	}
+}
+
+// On a server that is not ours, a migration must not reach out of its database.
+func TestServerWideStatementsAreRefused(t *testing.T) {
+	project(t, map[string]string{"1.sql": "CREATE TABLE t (a int);", "2.sql": "CREATE ROLE somebody;"})
+	if os.Getenv("DRYDOCK_SERVER") == "" {
+		c := pgtest.Connect(t, pgtest.Database(t, ""))
+		t.Setenv("DRYDOCK_SERVER", "user=postgres host="+pgtest.Run(t, c, "SHOW unix_socket_directories").Rows[0].String(0)+" port="+pgtest.Run(t, c, "SHOW port").Rows[0].String(0))
+	}
+	if _, _, err := drydock(t, "check", "."); err == nil || !strings.Contains(err.Error(), "2, line 1: this statement is not run on a server that is not Drydock's own") {
+		t.Errorf("got %v", err)
+	}
+}
+
 func TestSnapshot(t *testing.T) {
-	server := pgtest.Server(t)
-	t.Cleanup(func() { server.Close() })
 	d := pgtest.Database(t, "CREATE TABLE orders (id int); INSERT INTO orders SELECT generate_series(1, 700); ANALYZE")
 	c := pgtest.Connect(t, d)
 	address := os.Getenv(pgtest.ServerEnv)

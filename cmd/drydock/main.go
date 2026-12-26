@@ -36,20 +36,24 @@ const (
 var errFindings = errors.New("there are findings")
 
 func main() {
+	os.Exit(execute(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+// execute runs a command and returns the exit code.
+func execute(args []string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	err := run(ctx, os.Args[1:], os.Stdout, os.Stderr)
-	stop()
+	defer stop()
+	err := run(ctx, args, stdout, stderr)
 	switch {
 	case err == nil, errors.Is(err, flag.ErrHelp):
+		return 0
 	case errors.Is(err, errFindings):
-		os.Exit(exitFindings)
-	default:
-		if ctx.Err() != nil {
-			err = errors.New("interrupted")
-		}
-		fmt.Fprintln(os.Stderr, "drydock:", err)
-		os.Exit(exitTrouble)
+		return exitFindings
+	case ctx.Err() != nil:
+		err = errors.New("interrupted")
 	}
+	fmt.Fprintln(stderr, "drydock:", err)
+	return exitTrouble
 }
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
