@@ -574,7 +574,7 @@ func (j *job) evaluate(parts []observe.Plan, say func(string)) (*evaluation, err
 	}); err != nil {
 		return nil, err
 	}
-	ev.addSampledLocks()
+	ev.addSampledLocks(ev.load)
 	if bystanders := j.bystanders(ev); len(bystanders) > 0 {
 		say("running it while a long transaction is open")
 		if err := j.copyOf(small, func(d *cluster.Scratch) (err error) {
@@ -583,29 +583,40 @@ func (j *job) evaluate(parts []observe.Plan, say func(string)) (*evaluation, err
 		}); err != nil {
 			return nil, err
 		}
+		ev.addSampledLocks(ev.queue)
 	}
 	return ev, nil
 }
 
+// clearlyInside is many samples long, and well below the time for which a long
+// transaction makes a statement stand still. In milliseconds.
+const clearlyInside = 100
+
 // addSampledLocks completes the locks of statements that run outside of a
 // transaction. With the few rows of the inspection, they can be over before a
-// sample is taken. With many rows next to an application, they are not.
-func (ev *evaluation) addSampledLocks() {
+// sample is taken. With many rows they take longer, and with a long transaction in
+// the way they stand still, with a lock in hand or waiting for one.
+func (ev *evaluation) addSampledLocks(run *observe.Timeline) {
 	for i := range ev.in.Results {
 		r := &ev.in.Results[i]
-		at := slices.IndexFunc(ev.load.Steps, func(s observe.StepSpan) bool { return s.Step == r.Step })
+		at := slices.IndexFunc(run.Steps, func(s observe.StepSpan) bool { return s.Step == r.Step })
 		if !r.Alone || at < 0 {
 			continue
 		}
-		step := ev.load.Steps[at]
-		for _, l := range ev.load.Locks {
+		step := run.Steps[at]
+		for _, l := range run.Locks {
 			known := slices.ContainsFunc(r.Locks, func(have observe.Lock) bool { return have.Relation == l.Table && have.Mode == l.Mode })
-			if l.Waiting || known || l.Table == "" || l.Start > step.End || l.End < step.Start {
+			if known || l.Table == "" || l.Start > step.End || l.End < step.Start {
 				continue
 			}
-			// Between two statements, a sample can catch the lock of the one before. A
-			// table lock of its own lies inside of the step for the most part.
-			if middle := (l.Start + l.End) / 2; middle >= step.Start && middle <= step.End {
+			// A sample at the beginning of this step can still show a lock of the one
+			// before. So a lock that an earlier step is known to take has to be there for
+			// long enough to leave no doubt.
+			inside := min(l.End, step.End) - max(l.Start, step.Start)
+			before := slices.ContainsFunc(ev.in.Results[:i], func(p observe.Result) bool {
+				return slices.ContainsFunc(p.Locks, func(have observe.Lock) bool { return have.Relation == l.Table && have.Mode == l.Mode })
+			})
+			if before && inside >= clearlyInside || !before && inside >= l.Length()/2 {
 				r.Locks = append(r.Locks, observe.Lock{Relation: l.Table, Table: l.Table, Mode: l.Mode, Since: r.Step})
 			}
 		}
@@ -678,6 +689,12 @@ func (j *job) bystanders(ev *evaluation) map[int]observe.Bystander {
 	for _, r := range ev.in.Results {
 		reads := false
 		tables := map[uint32]*catalog.Table{}
+		if r.Alone {
+			for _, t := range named(ev.in.Before, ev.plan.Steps[r.Step].SQL) {
+				t = root(ev.in.Before, t)
+				tables[t.OID] = t
+			}
+		}
 		for _, l := range r.Locks {
 			t := ev.in.Before.Table(l.Table)
 			if t == nil || l.Mode < lockmode.ShareUpdateExclusive || !r.Alone && !l.Mode.BlocksWrites() {
