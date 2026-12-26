@@ -59,6 +59,8 @@ const (
 	DefaultMaxBlocking = 500 * time.Millisecond
 	DefaultAssumedRows = 1_000_000
 	defaultRepeats     = 3
+	// confirmations is how often a time without an explanation is checked.
+	confirmations = 3
 	// quietRows is for tables that the migration does not touch.
 	quietRows = 1000
 	// maxProbedTables keeps the number of sessions within reason.
@@ -567,6 +569,20 @@ func (j *job) evaluate(parts []observe.Plan, say func(string)) (*evaluation, err
 			break
 		}
 	}
+	if ev.timeErr == nil {
+		if err := ev.confirm(func() (timings []observe.Timing, err error) {
+			err = j.copyOf(large, func(d *cluster.Scratch) error {
+				timings, err = observe.Time(j.ctx, d, ev.plan)
+				return err
+			})
+			return timings, err
+		}); err != nil {
+			if pgwire.Code(err) == "" {
+				return nil, err
+			}
+			ev.timeErr = err
+		}
+	}
 	for i := range ev.plan.Steps {
 		ev.estimates = append(ev.estimates, j.estimate(ev, i))
 	}
@@ -674,14 +690,44 @@ func (j *job) measure(ev *evaluation, b *base, digest bool) error {
 	}
 	ev.wal = nil
 	for s, t := range best {
-		ev.measured[s] = append(ev.measured[s], Measurement{b.rows, float64(t.Duration.Microseconds()) / 1000})
+		ev.measured[s] = append(ev.measured[s], Measurement{b.rows, milliseconds(t.Duration)})
 		ev.wal = append(ev.wal, t.WAL)
 	}
 	return nil
 }
 
-// estimate judges by what a step did whether its time depends on the rows.
-func (j *job) estimate(ev *evaluation, step int) Estimate {
+// confirm measures the largest size again if a step was slow there without a
+// reason to be. One hiccup of the machine would otherwise be taken for work that
+// grows with the table, and be multiplied by the size of production.
+func (ev *evaluation) confirm(again func() ([]observe.Timing, error)) error {
+	suspicious := func() bool {
+		for i, points := range ev.measured {
+			if slowerWithRows(points) && !ev.worksOnRows(i) {
+				return true
+			}
+		}
+		return false
+	}
+	for range confirmations {
+		if !suspicious() {
+			return nil
+		}
+		timings, err := again()
+		if err != nil {
+			return err
+		}
+		for i, t := range timings {
+			last := &ev.measured[i][len(ev.measured[i])-1]
+			last.Milliseconds = min(last.Milliseconds, milliseconds(t.Duration))
+		}
+	}
+	return nil
+}
+
+func milliseconds(d time.Duration) float64 { return float64(d.Microseconds()) / 1000 }
+
+// worksOnRows judges by what a step did whether its time depends on the rows.
+func (ev *evaluation) worksOnRows(step int) bool {
 	r := ev.in.Results[step]
 	written := int64(0)
 	for table, n := range r.Written {
@@ -693,11 +739,16 @@ func (j *job) estimate(ev *evaluation, step int) Estimate {
 	for _, read := range r.Reads {
 		grows = grows || read.Tuples >= read.Rows/2 && read.Rows > 10
 	}
+	return grows
+}
+
+func (j *job) estimate(ev *evaluation, step int) Estimate {
+	r := ev.in.Results[step]
 	target := j.target
 	if target == 0 {
 		target = j.bases[len(j.bases)-1].rows
 	}
-	return extrapolate(ev.measured[step], target, grows, len(r.Built) > 0 && len(r.Rewritten) == 0)
+	return extrapolate(ev.measured[step], target, ev.worksOnRows(step), len(r.Built) > 0 && len(r.Rewritten) == 0)
 }
 
 // bystanders puts a transaction of someone else in front of each step that takes

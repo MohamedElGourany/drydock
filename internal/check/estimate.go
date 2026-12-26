@@ -38,6 +38,16 @@ const (
 	farFactor = 1.6
 )
 
+// slowerWithRows tells if the times alone say that more rows take longer, for a
+// step that did nothing that would explain it.
+func slowerWithRows(points []Measurement) bool {
+	if len(points) == 0 {
+		return false
+	}
+	first, last := points[0], points[len(points)-1]
+	return last.Milliseconds > 20 && last.Milliseconds > 3*first.Milliseconds && last.Rows > first.Rows
+}
+
 // extrapolate fits a line through the measurements and follows it to another
 // size. Building an index sorts, so its line runs over n*log(n).
 //
@@ -49,8 +59,7 @@ func extrapolate(points []Measurement, rows int64, grows, sorts bool) Estimate {
 		return Estimate{Rows: rows}
 	}
 	first, last := points[0], points[len(points)-1]
-	grows = grows || last.Milliseconds > 20 && last.Milliseconds > 3*first.Milliseconds && last.Rows > first.Rows
-	if !grows {
+	if !grows && !slowerWithRows(points) {
 		// It takes the same time for any size. What differs is noise.
 		low, high := first.Milliseconds, first.Milliseconds
 		for _, p := range points {

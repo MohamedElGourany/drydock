@@ -369,3 +369,32 @@ func TestRenameServesOldAndNewCode(t *testing.T) {
 		t.Errorf("got %s", got)
 	}
 }
+
+// A machine that is busy for a moment must not make a quick statement look like
+// one that takes longer the more rows there are.
+func TestHiccupIsMeasuredAgain(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		again []time.Duration
+		runs  int
+		grows bool
+	}{
+		{"one hiccup", []time.Duration{time.Millisecond}, 1, false},
+		{"two in a row", []time.Duration{50 * time.Millisecond, time.Millisecond}, 2, false},
+		{"slow each time", []time.Duration{60 * time.Millisecond, 55 * time.Millisecond, 70 * time.Millisecond}, 3, true},
+	} {
+		ev := &evaluation{
+			in:       &observe.Inspection{Results: make([]observe.Result, 1)},
+			measured: [][]Measurement{{{1000, 1}, {5000, 80}}},
+		}
+		runs := 0
+		err := ev.confirm(func() ([]observe.Timing, error) {
+			runs++
+			return []observe.Timing{{Duration: c.again[runs-1]}}, nil
+		})
+		e := extrapolate(ev.measured[0], 1_000_000, false, false)
+		if err != nil || runs != c.runs || e.Grows != c.grows {
+			t.Errorf("%s: %d more runs, %+v, %v", c.name, runs, e, err)
+		}
+	}
+}

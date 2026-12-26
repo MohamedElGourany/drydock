@@ -15,7 +15,7 @@ What a statement *did* comes from the catalog, before and after. A change made b
 | Run | Rows | Question |
 | --- | --- | --- |
 | Inspect | the smallest size | Which locks, who is blocked, what was read, written, changed? |
-| Time | each size, three times | How long does it take, how much log does it write? |
+| Time | each size, three times, and the largest again if a statement was slow without a reason | How long does it take, how much log does it write? |
 | Load | the largest size | Who waits next to an application, and for how long? |
 | Queue | the smallest size | What happens if someone else is in the way? |
 
