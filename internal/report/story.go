@@ -45,9 +45,9 @@ func Story(r *check.Report, m check.MigrationReport) string {
 		case s.Phases > 1:
 			say("A version in two parts, with a deployment in between, keeps old and new code working. Tested: same schema, same data.")
 		case fails:
-			say("A version that works was tested: same schema, same data, and no lock is held for longer than %s.", check.Duration(s.Blocking.High))
+			say("A version that works was tested: same schema, same data, and the longest block is %s.", check.Duration(s.Blocking.High))
 		default:
-			say("A safer version was tested: same schema, same data, and no lock is held for longer than %s.", check.Duration(max(s.Blocking.High, s.Longest)))
+			say("A safer version was tested: same schema, same data, and the longest block is %s.", check.Duration(max(s.Blocking.High, s.Longest)))
 		}
 	}
 	return strings.Join(lines, "\n")

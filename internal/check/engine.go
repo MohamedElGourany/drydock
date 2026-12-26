@@ -727,6 +727,12 @@ func (j *job) advise(plan observe.Plan, original *evaluation, say func(string)) 
 	if !j.sameResult(original, ev, advice, add) {
 		return nil
 	}
+	if len(advice.Twins) > 0 {
+		say("safer version, writing to the table between its steps")
+		if ok, err := j.sameWithWrites(plan, parts, advice, original, add); !ok {
+			return err
+		}
+	}
 	if original.load != nil && ev.load != nil {
 		if ev.load.Error != "" {
 			add(false, "Next to an application, it does not run to the end: %s.", ev.load.Error)
@@ -778,6 +784,91 @@ func countErrors(findings []Finding) int {
 		}
 	}
 	return n
+}
+
+func (j *job) apply(d *cluster.Scratch, plan observe.Plan) error {
+	c, err := d.Connect(j.ctx, "drydock migration")
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	return observe.Apply(j.ctx, c, plan)
+}
+
+// sameWithWrites has an application write to the table between the steps of the
+// first part. In the end, every row has to be as if it had been written before the
+// original ran. This is what the triggers in the advice are for.
+func (j *job) sameWithWrites(plan observe.Plan, parts []observe.Plan, advice *advise.Advice, original *evaluation, add func(bool, string, ...any)) (bool, error) {
+	small := j.bases[0]
+	// When the columns have changed places, the table is a new one, and what the
+	// application wrote before may not fit any more. So the writes end there.
+	first, rest := parts[0], parts[1:]
+	for i, step := range slices.Backward(first.Steps) {
+		if strings.HasPrefix(step.SQL, "DROP TRIGGER ") {
+			first.Steps = parts[0].Steps[:i-1] // without the BEGIN
+			rest = slices.Concat([]observe.Plan{{Steps: parts[0].Steps[i-1:]}}, rest)
+			break
+		}
+	}
+	rounds := make([][]string, len(first.Steps))
+	for _, name := range slices.Compact(slices.Sorted(slices.Values(advice.Twins))) {
+		if t := small.schema.Table(name); t != nil {
+			for i, writes := range observe.Writes(t, small.data, len(rounds)) {
+				rounds[i] = append(rounds[i], writes...)
+			}
+		}
+	}
+	var contents [2]map[string]string
+	if err := j.copyOf(small, func(d *cluster.Scratch) error {
+		// All writes come first here. Those that do not work even so are left out.
+		failed, err := observe.ApplyBetween(j.ctx, d, observe.Plan{}, rounds)
+		if err != nil {
+			return err
+		}
+		for i := range rounds {
+			rounds[i] = slices.DeleteFunc(rounds[i], func(sql string) bool {
+				return slices.ContainsFunc(failed, func(f string) bool { return strings.HasPrefix(f, sql+": ") })
+			})
+		}
+		if err := j.apply(d, plan); err != nil {
+			return err
+		}
+		contents[0], err = observe.Digest(j.ctx, d)
+		return err
+	}); err != nil {
+		return false, err
+	}
+	var failed []string
+	if err := j.copyOf(small, func(d *cluster.Scratch) (err error) {
+		if failed, err = observe.ApplyBetween(j.ctx, d, first, rounds); err != nil {
+			return err
+		}
+		for _, part := range rest {
+			if err := j.apply(d, part); err != nil {
+				return err
+			}
+		}
+		contents[1], err = observe.Digest(j.ctx, d)
+		return err
+	}); err != nil {
+		if pgwire.Code(err) == "" {
+			return false, err
+		}
+		add(false, "It fails if the table is written to in the meantime: %v.", err)
+		return false, nil
+	}
+	if len(failed) > 0 {
+		add(false, "Between its steps, this fails: %s.", failed[0])
+		return false, nil
+	}
+	for name, sum := range contents[0] {
+		if sum != contents[1][name] && original.digests[0][name] == original.digests[1][name] {
+			add(false, "What is written to %s between its steps gets lost.", name)
+			return false, nil
+		}
+	}
+	add(true, "Rows that are written between its steps end up the same as with the original.")
+	return true, nil
 }
 
 // sameResult compares schema and content after the two versions.

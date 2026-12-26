@@ -22,7 +22,7 @@ func split(t *testing.T, sql string) []sqltext.Statement {
 }
 
 const shop = `
-	CREATE TABLE users (id serial PRIMARY KEY, email text NOT NULL, name text, age int);
+	CREATE TABLE users (id serial PRIMARY KEY, email text NOT NULL, name text, age int, seen timestamp);
 	CREATE TABLE orders (id serial PRIMARY KEY, user_id int NOT NULL REFERENCES users, state varchar(20) NOT NULL DEFAULT 'open',
 		total int CHECK (total >= 0), note text, code text);
 	CREATE INDEX orders_user ON orders (user_id, state);
@@ -75,6 +75,7 @@ func TestEveryRecipe(t *testing.T) {
 		{"type of a plain column", "ALTER TABLE orders ALTER total TYPE bigint", "DROP COLUMN total", "safe"},
 		{"type with an expression", "ALTER TABLE orders ALTER code TYPE int USING (code::int + 1)", "(NEW.code::int + 1)", "safe"},
 		{"type of a primary key that others refer to", "ALTER TABLE orders ALTER id TYPE bigint; ALTER SEQUENCE orders_id_seq AS bigint", "PRIMARY KEY USING INDEX orders_pkey_new", "safe"},
+		{"a type that depends on the time zone", "SET timezone = 'Asia/Tokyo'; ALTER TABLE users ALTER seen TYPE timestamptz", "SET timezone = 'Asia/Tokyo' SET datestyle", "safe"},
 		{"type of an identity column", "ALTER TABLE logs ALTER id TYPE bigint", "ADD GENERATED ALWAYS AS IDENTITY", "safe"},
 		{"type of a foreign key", "ALTER TABLE orders ALTER user_id TYPE bigint", "orders_user_id_fkey_new", "safe"},
 		{"renamed column", "ALTER TABLE orders RENAME total TO amount", "NEW.amount IS DISTINCT FROM OLD.amount", "safe"},

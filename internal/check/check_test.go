@@ -276,3 +276,38 @@ func TestWindowsAddUp(t *testing.T) {
 		t.Errorf("no reader waited for all of it: %+v", m.Load.Probes)
 	}
 }
+
+// Between the two parts of a rename, old and new code run at the same time.
+func TestRenameServesOldAndNewCode(t *testing.T) {
+	opt := quick(t, migration(t, "m", "ALTER TABLE orders RENAME state TO status"))
+	opt.WithoutAdvice, opt.AssumedRows = false, 1000
+	safe := run(t, opt).Migrations[0].Safe
+	if safe == nil || safe.Verdict != "safe" || safe.Phases != 2 {
+		t.Fatalf("got %+v", safe)
+	}
+	d := pgtest.Database(t, shop+"INSERT INTO users (email) VALUES ('a'); INSERT INTO orders (user_id, state) VALUES (1, 'open'), (1, 'paid')")
+	c := pgtest.Connect(t, d)
+	for phase := 1; phase <= 2; phase++ {
+		for _, step := range safe.Steps {
+			if step.Phase == phase {
+				for _, s := range split(t, step.SQL) {
+					pgtest.Run(t, c, s.Text)
+				}
+			}
+		}
+		if phase == 1 {
+			for _, sql := range []string{
+				"INSERT INTO orders (user_id, state) VALUES (1, 'old')", "INSERT INTO orders (user_id, status) VALUES (1, 'new')", "INSERT INTO orders (user_id) VALUES (1)",
+				"UPDATE orders SET state = 'by old' WHERE id = 1", "UPDATE orders SET status = 'by new' WHERE id = 2",
+			} {
+				pgtest.Run(t, c, sql)
+			}
+			if r := pgtest.Run(t, c, "SELECT id FROM orders WHERE state IS DISTINCT FROM status"); len(r.Rows) > 0 {
+				t.Errorf("the columns differ in %d rows", len(r.Rows))
+			}
+		}
+	}
+	if got := pgtest.Run(t, c, "SELECT string_agg(status, ', ' ORDER BY id) FROM orders").Rows[0].String(0); got != "by old, by new, old, new, open" {
+		t.Errorf("got %s", got)
+	}
+}

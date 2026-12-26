@@ -32,12 +32,14 @@ func (w *twin) alter() string { return "ALTER TABLE " + w.table.SQL() + " " }
 // functionName is the name of the trigger and of its function.
 func (w *twin) functionName() string { return derived(w.table.Name+"_"+w.old.Name, "_in_step") }
 
-// follow creates the trigger.
-func (w *twin) follow(body string) {
+// follow creates the trigger. settings are fixed for the function, because it runs
+// in the sessions of the application, which may have others.
+func (w *twin) follow(body, settings string) {
+	w.b.Twins = append(w.b.Twins, w.table.String())
 	name := catalog.Quote(w.functionName())
 	w.b.addQuick("The trigger keeps both columns in step while code writes to the table.",
-		fmt.Sprintf("BEGIN;\nCREATE FUNCTION %s.%s() RETURNS trigger LANGUAGE plpgsql AS %s;\nCREATE TRIGGER %s BEFORE INSERT OR UPDATE ON %s FOR EACH ROW EXECUTE FUNCTION %s.%s();\nCOMMIT",
-			catalog.Quote(w.table.Schema), name, dollarQuote("\nBEGIN\n"+body+"  RETURN NEW;\nEND "), name, w.table.SQL(), catalog.Quote(w.table.Schema), name))
+		fmt.Sprintf("BEGIN;\nCREATE FUNCTION %s.%s() RETURNS trigger LANGUAGE plpgsql%s AS %s;\nCREATE TRIGGER %s BEFORE INSERT OR UPDATE ON %s FOR EACH ROW EXECUTE FUNCTION %s.%s();\nCOMMIT",
+			catalog.Quote(w.table.Schema), name, settings, dollarQuote("\nBEGIN\n"+body+"  RETURN NEW;\nEND "), name, w.table.SQL(), catalog.Quote(w.table.Schema), name))
 	w.swap = append(w.swap, fmt.Sprintf("DROP TRIGGER %s ON %s", name, w.table.SQL()))
 }
 
@@ -177,7 +179,11 @@ func (b *builder) changeType(sql string, r observe.Result, o *ops, old, want *ca
 	}
 	name := catalog.Quote(w.name)
 	b.addQuick("A second column with the new type.", w.alter()+"ADD COLUMN "+name+" "+want.Type)
-	w.follow("  NEW." + name + " := " + inTrigger + ";\n")
+	settings := ""
+	if types := old.Type + " " + want.Type; strings.Contains(types, "time") || strings.Contains(types, "date") {
+		settings = fmt.Sprintf(" SET timezone = %s SET datestyle = %s", catalog.Literal(r.TimeZone), catalog.Literal(r.DateStyle))
+	}
+	w.follow("  NEW."+name+" := "+inTrigger+";\n", settings)
 	b.add("Fill it for the rows that were there before, a few at a time.",
 		batches(o.before, "UPDATE "+o.before.SQL()+" SET "+name+" = "+expression, name+" IS NULL AND "+catalog.Quote(old.Name)+" IS NOT NULL"))
 
@@ -243,7 +249,7 @@ func (b *builder) renameColumn(r observe.Result, o *ops) bool {
   ELSE
     NEW.%[2]s := NEW.%[1]s;
   END IF;
-`, from, to))
+`, from, to), "")
 	b.add("Fill it for the rows that were there before, a few at a time.",
 		batches(o.before, "UPDATE "+o.before.SQL()+" SET "+to+" = "+from, to+" IS NULL AND "+from+" IS NOT NULL"))
 	w.equip()

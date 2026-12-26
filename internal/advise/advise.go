@@ -40,6 +40,9 @@ type Advice struct {
 	Gaps  []Gap  `json:"gaps,omitempty"`
 	// Renumbered are columns whose values are handed out in another order.
 	Renumbered []string `json:"-"`
+	// Twins are tables with a column that a trigger keeps in step with another one,
+	// so what is written during the migration needs a test of its own.
+	Twins []string `json:"-"`
 	// Changed tells if there is a real difference to the original, apart from
 	// timeouts and transactions.
 	Changed bool `json:"-"`

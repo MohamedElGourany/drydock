@@ -66,6 +66,8 @@ type Result struct {
 	// Before and After are the schemas around the step. They are nil for BEGIN and
 	// its relatives, and After is nil if the step failed.
 	Before, After *catalog.Schema
+	// TimeZone and DateStyle of the session decide how some types are converted.
+	TimeZone, DateStyle string
 }
 
 // Inspection is the result of going through a migration step by step.
@@ -371,6 +373,7 @@ func (in *inspector) compareCounters(result *Result, before, after map[string]co
 // number and another file was written anew.
 func (in *inspector) compareSchemas(result *Result, step Step, now *catalog.Schema) {
 	result.Before, result.After = in.schema, now
+	result.TimeZone, result.DateStyle = in.c.Param("TimeZone"), in.c.Param("DateStyle")
 	result.Changes = catalog.Diff(in.schema, now)
 	files := map[uint32]bool{}
 	for _, t := range in.schema.Tables {
