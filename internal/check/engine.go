@@ -608,7 +608,11 @@ func (j *job) estimate(ev *evaluation, step int) Estimate {
 	for _, read := range r.Reads {
 		grows = grows || read.Tuples >= read.Rows/2 && read.Rows > 10
 	}
-	return extrapolate(ev.measured[step], j.target, grows && len(ev.measured[step]) > 1, len(r.Built) > 0 && len(r.Rewritten) == 0)
+	target := j.target
+	if target == 0 {
+		target = j.bases[len(j.bases)-1].rows
+	}
+	return extrapolate(ev.measured[step], target, grows, len(r.Built) > 0 && len(r.Rewritten) == 0)
 }
 
 // bystanders puts a transaction of someone else in front of each step that takes
