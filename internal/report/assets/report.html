@@ -11,7 +11,7 @@
 <header>
   <p class="name">Drydock</p>
   <h1>{{.Summary}}</h1>
-  <p>Tested on PostgreSQL {{.Report.ServerVersion}} with made-up rows. Queries may have to wait for {{duration .Report.Limit}}. Times at full size are estimates.</p>
+  <p>Tested on PostgreSQL {{.Report.ServerVersion}} with made-up rows. No query should have to wait for more than {{duration .Report.Limit}}. Times at full size are estimates.</p>
 </header>
 <main>
 {{if gt (len .Migrations) 1}}
@@ -28,7 +28,7 @@
 {{range .Migrations}}
 <section class="migration" id="{{.ID}}">
 <h2>{{clean .Name}}</h2>
-<p class="about">{{if mode .MigrationReport}}{{mode .MigrationReport}}. {{end}}{{if size .MigrationReport}}Full size: {{size .MigrationReport}}.{{end}}</p>
+<p class="about">{{with mode .MigrationReport}}{{.}}. {{end}}{{if size .MigrationReport}}Full size: {{size .MigrationReport}}.{{end}}</p>
 
 {{if .Findings}}<ul class="findings">
 {{range .Findings}}<li class="{{if .Allowed}}allowed{{else}}{{.Level}}{{end}}">

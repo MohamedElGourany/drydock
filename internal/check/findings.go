@@ -214,6 +214,9 @@ func (j *job) evidence(ev *evaluation, w *window) string {
 		}
 	}
 	slices.SortFunc(probes, func(a, b string) int { return kindOrder(a) - kindOrder(b) })
+	if n := len(probes); n > 0 && probes[n-1] == "QUERY" {
+		probes[n-1] = "queries of yours"
+	}
 	longest := longestWait(ev.load, w.table)
 	size := Count(j.bases[len(j.bases)-1].rows)
 	switch {

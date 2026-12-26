@@ -139,7 +139,7 @@ func TestSchemaFile(t *testing.T) {
 			"COPY public.orders (id, total) FROM stdin;\n1\t5\n\\.\n\nALTER TABLE ONLY public.orders ADD CONSTRAINT orders_pkey PRIMARY KEY (id);\n\\unrestrict x\n",
 		"change.sql": "ALTER TABLE orders ADD CHECK (total > 0);",
 	})
-	out, _, err := drydock(t, "check", "-no-advice", "-sizes", "1000", "-schema", "structure.sql", "change.sql")
+	out, _, err := drydock(t, "check", "-no-advice", "-sizes", "1000,5000", "-assume-rows", "5000", "-schema", "structure.sql", "change.sql")
 	if err != nil || !strings.Contains(out, "SELECT count(*) FROM public.orders WHERE NOT (") {
 		t.Errorf("got %v\n%s", err, out)
 	}
@@ -189,7 +189,8 @@ func TestSnapshot(t *testing.T) {
 		address = "host=" + pgtest.Run(t, c, "SHOW unix_socket_directories").Rows[0].String(0) + " port=" + pgtest.Run(t, c, "SHOW port").Rows[0].String(0) +
 			" user=postgres password=hunter2 dbname=" + d.Name()
 	} else {
-		address = strings.Replace(address, "/postgres", "/"+d.Name(), 1)
+		at := strings.LastIndex(address, "/")
+		address = address[:at+1] + d.Name()
 	}
 	project(t, shop)
 	t.Setenv("DATABASE_URL", address)

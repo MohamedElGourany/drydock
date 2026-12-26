@@ -1,0 +1,14 @@
+{
+  "migrations": "examples/shop/migrations",
+  "queries": "examples/shop/queries.sql",
+  "rows": { "customers": 2000000, "orders": 20000000 },
+  "max_blocking": "500ms",
+  "allow": [
+    {
+      "rule": "blocks-reads",
+      "migration": "0002_*",
+      "table": "customers",
+      "reason": "An invented reason: signing up is closed during the maintenance on Sunday."
+    }
+  ]
+}

@@ -1,0 +1,50 @@
+name: Drydock
+description: Runs the database migrations of a pull request on a throwaway copy and comments what they lock, block and rewrite.
+inputs:
+  path:
+    description: Folder with the migrations. Not needed if drydock.json names it.
+  schema:
+    description: SQL file with the schema before the migrations, if the older migrations do not lead there.
+  since:
+    description: Git revision to compare with. In a pull request, this is its target branch.
+  stats:
+    description: File from drydock snapshot, with the sizes of the tables in production.
+  queries:
+    description: SQL file with queries of the application.
+  config:
+    description: Configuration file, if it is not drydock.json.
+  fail-on:
+    description: error, warning or never
+    default: error
+  html:
+    description: Write the report with timelines to this file, to keep it as an artifact.
+  sarif:
+    description: Write the findings to this file, for github/codeql-action/upload-sarif.
+  comment:
+    description: Write a comment to the pull request. Needs the permission pull-requests write.
+    default: "true"
+  token:
+    description: Token for the comment.
+    default: ${{ github.token }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@v5
+      with:
+        go-version-file: ${{ github.action_path }}/go.mod
+        cache: false # there are no dependencies
+    - shell: bash
+      run: '"$GITHUB_ACTION_PATH/scripts/action.sh"'
+      env:
+        DRYDOCK_PATH: ${{ inputs.path }}
+        DRYDOCK_SCHEMA: ${{ inputs.schema }}
+        DRYDOCK_SINCE: ${{ inputs.since }}
+        DRYDOCK_STATS: ${{ inputs.stats }}
+        DRYDOCK_QUERIES: ${{ inputs.queries }}
+        DRYDOCK_CONFIG: ${{ inputs.config }}
+        DRYDOCK_FAIL_ON: ${{ inputs.fail-on }}
+        DRYDOCK_HTML: ${{ inputs.html }}
+        DRYDOCK_SARIF: ${{ inputs.sarif }}
+        DRYDOCK_COMMENT: ${{ inputs.comment }}
+        DRYDOCK_PULL_REQUEST: ${{ github.event.pull_request.number }}
+        GH_TOKEN: ${{ inputs.token }}

@@ -236,7 +236,8 @@ func Blocked(s check.StatementReport) string {
 	var parts []string
 	for _, t := range tables {
 		slices.SortFunc(kinds[t], func(a, b string) int { return rankOf(a) - rankOf(b) })
-		parts = append(parts, strings.Join(kinds[t], ", ")+" on "+t)
+		names := strings.Replace(strings.Join(kinds[t], ", "), "QUERY", "queries of yours", 1)
+		parts = append(parts, names+" on "+t)
 	}
 	return strings.Join(parts, "; ")
 }

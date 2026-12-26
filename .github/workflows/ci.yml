@@ -1,0 +1,63 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04 # has the programs of PostgreSQL 16
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false # there are no dependencies
+      - name: gofmt
+        run: test -z "$(gofmt -l . | tee /dev/stderr)"
+      - run: go vet ./...
+      - run: GOOS=windows go vet ./...
+      - run: go test -race -p 1 -timeout 25m ./...
+      - run: go test -run '^$' -fuzz FuzzSplit -fuzztime 30s ./internal/sqltext
+      - run: go test -run '^$' -fuzz FuzzServerMessages -fuzztime 30s ./internal/pgwire
+
+  versions:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: [14, 15, 16, 17]
+    services:
+      postgres:
+        image: postgres:${{ matrix.postgres }}
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: --shm-size=256m --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      # One package after the other, as they share the server.
+      - run: go test -p 1 -timeout 25m ./...
+        env:
+          DRYDOCK_TEST_SERVER: postgres://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
+
+  action:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./
+        with:
+          config: examples/shop/drydock.json
+          since: ""
+          fail-on: never
+          comment: "false"
+          html: report.html
+      - uses: actions/upload-artifact@v4
+        with:
+          name: report
+          path: report.html

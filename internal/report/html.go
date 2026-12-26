@@ -34,7 +34,10 @@ var page = template.Must(template.New("report").Funcs(template.FuncMap{
 	"duration": check.Duration,
 	"range":    check.Range,
 	"facts":    Facts,
-	"mode":     Transaction,
+	"mode": func(m check.MigrationReport) string {
+		s := Transaction(m)
+		return strings.ToUpper(s[:min(1, len(s))]) + s[min(1, len(s)):]
+	},
 	"size":     func(m check.MigrationReport) string { return printable(FullSize(m)) },
 	"precheck": func() string { return PrecheckText },
 	"clean":    printable,
