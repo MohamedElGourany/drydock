@@ -168,7 +168,7 @@ func (b *builder) addTimeouts() {
 			value, why := "0", ""
 			if limited {
 				value = "'" + lockTimeout + "'"
-				why = "Give up rather than make others queue behind this. If it fails, run it again."
+				why = "Rather give up than make others queue behind this. If that happens, try this step again."
 			}
 			out = append(out, Step{SQL: "SET lock_timeout = " + value, Why: why, Phase: s.Phase})
 		}

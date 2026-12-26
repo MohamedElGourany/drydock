@@ -149,8 +149,12 @@ type SafeReport struct {
 	Verdict string   `json:"verdict"`
 	Checks  []Check  `json:"checks"`
 	Left    []string `json:"left,omitempty"` // findings that remain
-	// Longest is the longest wait of a query in milliseconds, next to the one with
-	// the original.
+	// Blocking is the longest time for which a lock keeps queries out, with the
+	// rows of production, and OriginalBlocking the same for the original.
+	Blocking         Estimate `json:"blocking"`
+	OriginalBlocking Estimate `json:"original_blocking"`
+	// Longest is the longest wait of a query in milliseconds that was measured,
+	// and OriginalLongest the same for the original.
 	Longest         float64           `json:"longest_wait"`
 	OriginalLongest float64           `json:"original_longest_wait"`
 	Duration        *Estimate         `json:"duration,omitempty"`

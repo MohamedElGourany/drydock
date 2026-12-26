@@ -53,6 +53,9 @@ type ProbeLine struct {
 	Errors     int     `json:"errors,omitempty"`
 	FirstError string  `json:"first_error,omitempty"`
 	ErrorsFrom float64 `json:"errors_from,omitempty"`
+	// Deadlocks are calls that the server ended, because they and the migration
+	// waited for each other.
+	Deadlocks int `json:"deadlocks,omitempty"`
 }
 
 // Longest is the longest wait in milliseconds.
@@ -77,6 +80,12 @@ type Timeline struct {
 	Error string `json:"error,omitempty"`
 }
 
+// Deadlocked tells if the migration and a query waited for each other, whichever
+// of the two the server ended.
+func (t *Timeline) Deadlocked() bool {
+	return strings.Contains(t.Error, deadlockDetected) || slices.ContainsFunc(t.Probes, func(p ProbeLine) bool { return p.Deadlocks > 0 })
+}
+
 // Longest is the longest wait of any query in milliseconds, and whose it was.
 func (t *Timeline) Longest() (float64, string) {
 	longest, name := 0.0, ""
@@ -96,6 +105,8 @@ type Bystander struct {
 }
 
 const (
+	deadlockDetected = "40P01"
+
 	leadIn  = 100 * time.Millisecond
 	leadOut = 60 * time.Millisecond
 	// bystanderHold is how long the migration has to wait for the bystander.
@@ -323,7 +334,9 @@ func line(p *prober, calls []call, waits []wait, pid int, begin time.Duration) P
 			l.Quick = append(l.Quick, s.Start)
 			usual = append(usual, s.Length())
 		}
-		if c.err != nil {
+		if c.err != nil && c.err.Code == deadlockDetected {
+			l.Deadlocks++
+		} else if c.err != nil {
 			if l.Errors == 0 {
 				l.FirstError, l.ErrorsFrom = c.err.Error(), s.End
 			}

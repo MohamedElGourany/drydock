@@ -90,6 +90,26 @@ func (j *job) findWindows(ev *evaluation) windows {
 	return w
 }
 
+// longestBlock is the longest time for which queries on a table are kept out, or
+// rows stay locked.
+func (j *job) longestBlock(ev *evaluation) Estimate {
+	var longest Estimate
+	w := j.findWindows(ev)
+	for _, group := range []map[string]*window{w.reads, w.writes} {
+		for _, win := range group {
+			if win.est.Mid > longest.Mid {
+				longest = win.est
+			}
+		}
+	}
+	for _, r := range j.rowWindows(ev) {
+		if r.est.Mid > longest.Mid {
+			longest = r.est
+		}
+	}
+	return longest
+}
+
 // findings judges a run.
 func (j *job) findings(ev *evaluation) []Finding {
 	var all []Finding
@@ -131,9 +151,9 @@ func (j *job) findings(ev *evaluation) []Finding {
 	if ev.timeErr != nil {
 		add(Finding{Rule: Fails, Level: Warning, Title: "The migration fails with more rows", Detail: "The server says: " + messageOf(ev.timeErr) + ". It worked with fewer rows, so this may be a problem of the made-up ones."})
 	}
-	if ev.load != nil && strings.Contains(ev.load.Error, "40P01") {
-		add(Finding{Rule: Deadlock, Level: Warning, Title: "The migration ran into a deadlock with a query",
-			Detail: "It takes locks on several tables in one transaction, and a query took them in another order. The server then ends one of the two. Fewer tables in each transaction make this less likely."})
+	if ev.load != nil && ev.load.Deadlocked() || ev.queue != nil && ev.queue.Deadlocked() {
+		add(Finding{Rule: Deadlock, Level: Warning, Title: "The migration got into a deadlock with a query",
+			Detail: "It locks several tables in one transaction, and a query took them in another order, so both waited for each other. After a second, the server ends one of the two with an error. This happens by chance, and more often on a busy system."})
 	}
 	return all
 }
@@ -194,14 +214,7 @@ func (j *job) evidence(ev *evaluation, w *window) string {
 		}
 	}
 	slices.SortFunc(probes, func(a, b string) int { return kindOrder(a) - kindOrder(b) })
-	longest := 0.0
-	if ev.load != nil {
-		for _, p := range ev.load.Probes {
-			if p.Table == w.table {
-				longest = max(longest, p.Longest())
-			}
-		}
-	}
+	longest := longestWait(ev.load, w.table)
 	size := Count(j.bases[len(j.bases)-1].rows)
 	switch {
 	case len(probes) == 0 && ev.in.Results[w.first].Alone && longest > 0:
@@ -232,14 +245,7 @@ func (j *job) brief(ev *evaluation, w *window, reads bool) Finding {
 		f.Detail += " Because of lock_timeout, it gives up if it has to wait for too long."
 		return f
 	}
-	longest := 0.0
-	if ev.queue != nil {
-		for _, p := range ev.queue.Probes {
-			if p.Table == w.table {
-				longest = max(longest, p.Longest())
-			}
-		}
-	}
+	longest := longestWait(ev.queue, w.table)
 	if longest >= 100 && len(ev.queue.Bystander) > 0 {
 		f.Detail += fmt.Sprintf(" But a transaction that uses the table makes it wait, and then all new %s %s wait behind it. With such a transaction open for %s, a query waited for %s. Set lock_timeout.",
 			who, w.table, Duration(ev.queue.Bystander[0].Length()), Duration(longest))
@@ -262,16 +268,15 @@ func limited(plan observe.Plan, step int) bool {
 	return on
 }
 
-// rowLocks finds statements that lock many rows until the transaction ends.
-func (j *job) rowLocks(ev *evaluation, limit float64, add func(Finding)) {
-	if ev.load == nil {
-		return
-	}
-	last := func(i int) int {
-		for ; i < len(ev.in.Results)-1 && ev.in.Results[i].Open; i++ {
-		}
-		return i
-	}
+// rowWindow is a statement that locks rows of a table until the transaction ends.
+type rowWindow struct {
+	table string
+	step  int
+	est   Estimate
+}
+
+func (j *job) rowWindows(ev *evaluation) []rowWindow {
+	var all []rowWindow
 	seen := map[string]bool{}
 	for _, r := range ev.in.Results {
 		for _, b := range r.Blocked {
@@ -279,27 +284,45 @@ func (j *job) rowLocks(ev *evaluation, limit float64, add func(Finding)) {
 				continue
 			}
 			seen[b.Table] = true
-			var est Estimate
-			for i := r.Step; i <= last(r.Step); i++ {
-				est = est.plus(ev.estimates[i])
-			}
-			if est.Mid <= limit {
-				continue
-			}
-			longest := 0.0
-			for _, p := range ev.load.Probes {
-				if p.Table == b.Table {
-					longest = max(longest, p.Longest())
+			w := rowWindow{table: b.Table, step: r.Step}
+			for i := r.Step; i < len(ev.estimates); i++ {
+				w.est = w.est.plus(ev.estimates[i])
+				if !ev.in.Results[i].Open {
+					break
 				}
 			}
-			detail := fmt.Sprintf("Statement %d changes many rows of %s in one go. Each stays locked until the end of the transaction, and a query that changes one of them has to wait.", r.Step+1, b.Table)
-			if longest > 0 {
-				detail += fmt.Sprintf(" With %s rows, one waited for %s.", Count(j.bases[len(j.bases)-1].rows), Duration(longest))
-			}
-			add(Finding{Rule: LocksRows, Level: Error, Table: b.Table, Statement: r.Step + 1,
-				Title: fmt.Sprintf("Rows of %s stay locked for up to %s", b.Table, Range(est)), Detail: detail})
+			all = append(all, w)
 		}
 	}
+	return all
+}
+
+// rowLocks finds statements that lock many rows for too long.
+func (j *job) rowLocks(ev *evaluation, limit float64, add func(Finding)) {
+	for _, w := range j.rowWindows(ev) {
+		if w.est.Mid <= limit {
+			continue
+		}
+		detail := fmt.Sprintf("Statement %d changes many rows of %s in one go. Each stays locked until the end of the transaction, and a query that changes one of them has to wait.", w.step+1, w.table)
+		if longest := longestWait(ev.load, w.table); longest > 0 {
+			detail += fmt.Sprintf(" With %s rows, one waited for %s.", Count(j.bases[len(j.bases)-1].rows), Duration(longest))
+		}
+		add(Finding{Rule: LocksRows, Level: Error, Table: w.table, Statement: w.step + 1,
+			Title: fmt.Sprintf("Rows of %s stay locked for %s", w.table, Range(w.est)), Detail: detail})
+	}
+}
+
+// longestWait is the longest wait of a query on a table in a run.
+func longestWait(t *observe.Timeline, table string) float64 {
+	longest := 0.0
+	if t != nil {
+		for _, p := range t.Probes {
+			if p.Table == table {
+				longest = max(longest, p.Longest())
+			}
+		}
+	}
+	return longest
 }
 
 // schemaFindings are about what is different afterwards.
@@ -317,6 +340,9 @@ func (j *job) schemaFindings(ev *evaluation, add func(Finding)) {
 		f := Finding{Rule: BreaksQueries, Level: Warning, Table: table, Statement: guilty(ev, table),
 			Title:  fmt.Sprintf("Code that knows %s as it was stops working", table),
 			Detail: fmt.Sprintf("After the migration, %s fails: %s. Code that is still running then, or is rolled back to, does not survive that.", broken[0].Probe, broken[0].Error)}
+		if table != "" && !slices.ContainsFunc(broken, func(b observe.ProbeFailure) bool { return !strings.HasSuffix(b.Probe, "without optional columns") }) {
+			f.Title = fmt.Sprintf("An INSERT into %s that leaves out what was optional stops working", table)
+		}
 		if table == "" {
 			f.Level, f.Title = Error, plural(int64(len(broken)), "query", "queries")+" of yours stop working"
 			f.Detail = fmt.Sprintf("After the migration, this fails: %s. The server says: %s.", broken[0].Probe, broken[0].Error)

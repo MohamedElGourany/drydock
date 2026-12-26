@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="{{.Policy}}">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Drydock: {{.Summary}}</title>
+<style>{{.Style}}</style>
+</head>
+<body>
+<header>
+  <p class="name">Drydock</p>
+  <h1>{{.Summary}}</h1>
+  <p>Tested on PostgreSQL {{.Report.ServerVersion}} with made-up rows. Queries may have to wait for {{duration .Report.Limit}}. Times at full size are estimates.</p>
+</header>
+<main>
+{{if gt (len .Migrations) 1}}
+<nav aria-label="Migrations">
+<table>
+<thead><tr><th>Migration</th><th>Worst finding</th></tr></thead>
+<tbody>
+{{range .Migrations}}<tr><td><a href="#{{.ID}}">{{clean .Name}}</a></td>
+<td>{{$worst := .Worst}}{{if not $worst}}none{{else}}{{range $i, $f := .Findings}}{{if and (eq $f.Level $worst) (not $f.Allowed)}}<span class="level {{$worst}}">{{$worst}}</span> {{clean $f.Title}}{{break}}{{end}}{{end}}{{end}}</td></tr>
+{{end}}</tbody>
+</table>
+</nav>
+{{end}}
+{{range .Migrations}}
+<section class="migration" id="{{.ID}}">
+<h2>{{clean .Name}}</h2>
+<p class="about">{{if mode .MigrationReport}}{{mode .MigrationReport}}. {{end}}{{if size .MigrationReport}}Full size: {{size .MigrationReport}}.{{end}}</p>
+
+{{if .Findings}}<ul class="findings">
+{{range .Findings}}<li class="{{if .Allowed}}allowed{{else}}{{.Level}}{{end}}">
+<span class="level {{.Level}}">{{if .Allowed}}allowed{{else}}{{.Level}}{{end}}</span>
+<div><h3>{{clean .Title}}</h3><p>{{if .Allowed}}Because: {{clean .Allowed}}{{else}}{{clean .Detail}}{{end}}</p></div></li>
+{{end}}</ul>{{else}}<p>Nothing to worry about.</p>{{end}}
+
+{{if .Charts}}<div class="legend" role="list" aria-label="Colors of the timelines">
+<span role="listitem"><i class="key statement"></i>statement runs</span>
+<span role="listitem"><i class="key standstill"></i>migration waits</span>
+<span role="listitem"><i class="key lock-all"></i>lock that keeps everyone out</span>
+<span role="listitem"><i class="key lock-writes"></i>lock that keeps writes out</span>
+<span role="listitem"><i class="key lock-weak"></i>lock that bothers no query</span>
+<span role="listitem"><i class="key wait"></i>query waits</span>
+<span role="listitem"><i class="key dot"></i>query goes through</span>
+</div>{{end}}
+{{range .Charts}}
+<figure>
+<figcaption><h3>{{.Title}}</h3><p>{{.Text}}</p></figcaption>
+<div class="chart">
+{{range .Lanes}}<div class="lane {{.Kind}}"><div class="label">{{clean .Name}}{{if .Detail}} <small>{{clean .Detail}}</small>{{end}}</div>
+<div class="track">{{range .Dots}}<i class="dot" style="{{.}}"></i>{{end}}{{range .Bars}}<span class="bar {{.Class}}" style="{{.Place}}" tabindex="0" role="img" aria-label="{{clean .Tip}}">{{.Label}}</span>{{end}}</div></div>
+{{end}}<div class="lane axis" aria-hidden="true"><div class="label"></div><div class="track">{{range .Ticks}}<span style="{{.Place}}">{{.Label}}</span>{{end}}</div></div>
+</div>
+{{if .Hidden}}<p>{{.Hidden}} more queries are only in the table.</p>{{end}}
+<details><summary>Queries as a table</summary>
+<div class="scroll"><table><thead><tr><th>Query</th><th>Calls</th><th>Usually</th><th>Had to wait</th><th>Longest wait</th><th>Failed</th></tr></thead>
+<tbody>{{range .Table}}<tr><td>{{clean .Name}}</td><td>{{.Calls}}</td><td>{{duration .Usual}}</td><td>{{len .Waits}}</td><td>{{if .Waits}}{{duration .Longest}}{{else}}none{{end}}</td><td>{{.Errors}}</td></tr>
+{{end}}</tbody></table></div></details>
+</figure>
+{{end}}
+
+<h3>What each statement did</h3>
+<ol class="statements">
+{{$report := $.Report}}{{range .Statements}}<li value="{{.Number}}"><pre>{{trim .SQL}}</pre>
+<dl>{{range facts $report .}}<div><dt>{{index . 0}}</dt><dd>{{index . 1}}</dd></div>{{end}}</dl></li>
+{{end}}</ol>
+
+{{with .Safe}}{{if ne .Verdict "failed"}}
+<h3>{{if eq .Verdict "better"}}A better version, tested, but not without problems{{else}}A safer version, tested in the same way{{end}}</h3>
+<ul class="checks">
+{{range .Checks}}<li class="{{if .Passed}}yes{{else}}no{{end}}"><b>{{if .Passed}}ok{{else}}no{{end}}</b> {{clean .Text}}</li>
+{{end}}{{range .Left}}<li class="no"><b>no</b> Still true: {{clean .}}.</li>
+{{end}}</ul>
+{{range .Gaps}}<p>Statement {{.Statement}} stays as it is: {{clean .Reason}}.</p>{{end}}
+<p>Run it outside of a transaction, so that each step ends before the next one begins.{{if gt .Phases 1}} It has two parts. The second one has to wait until no running code uses the old names.{{end}}</p>
+<pre class="safe" tabindex="0">{{trim .SQL}}</pre>
+{{else}}<h3>There is no safer version that passed the tests</h3>
+{{range .Gaps}}<p>Statement {{.Statement}}: {{clean .Reason}}.</p>{{end}}
+{{end}}{{end}}
+
+{{with .Reversal}}{{if and .Works .SchemaSame (not .LostValues)}}<h3>The way back works</h3><p>Up, down and up again gave the same schema and the same data.</p>{{end}}{{end}}
+{{if .Notes}}<h3>Notes</h3><ul>{{range .Notes}}<li>{{clean .}}</li>{{end}}</ul>{{end}}
+</section>
+{{end}}
+{{if .Report.UnusedAllowances}}<section><h2>Exceptions of no use</h2><ul>{{range .Report.UnusedAllowances}}<li>{{clean .}}</li>{{end}}</ul></section>{{end}}
+</main>
+<script>{{.Script}}</script>
+</body>
+</html>

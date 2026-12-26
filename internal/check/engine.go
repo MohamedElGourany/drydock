@@ -724,10 +724,20 @@ func (j *job) advise(plan observe.Plan, original *evaluation, say func(string)) 
 			add(false, "Next to an application, it does not run to the end: %s.", ev.load.Error)
 			return nil
 		}
+		safe.OriginalBlocking, safe.Blocking = j.longestBlock(original), j.longestBlock(ev)
+		text := "The longest lock that keeps queries out is held for " + Range(safe.Blocking)
+		if !safe.Blocking.Grows {
+			text += ", whatever the size of the table"
+		}
+		add(safe.Blocking.Mid <= float64(j.opt.MaxBlocking.Milliseconds()), "%s. With the original it is %s.", text, Range(safe.OriginalBlocking))
 		safe.OriginalLongest, _ = original.load.Longest()
 		safe.Longest, _ = ev.load.Longest()
 		safe.Load = ev.load
-		add(safe.Longest <= float64(j.opt.MaxBlocking.Milliseconds()), "The longest wait of a query was %s. With the original it was %s.", Duration(safe.Longest), Duration(safe.OriginalLongest))
+		grows := ""
+		if safe.OriginalBlocking.Grows {
+			grows = ", and that grows with the table"
+		}
+		add(safe.Longest <= float64(j.opt.MaxBlocking.Milliseconds()), "Next to an application and with %s rows, a query waited for %s at most. With the original it was %s%s.", Count(j.bases[len(j.bases)-1].rows), Duration(safe.Longest), Duration(safe.OriginalLongest), grows)
 	}
 	if len(parts) > 1 {
 		before := len(original.broken)

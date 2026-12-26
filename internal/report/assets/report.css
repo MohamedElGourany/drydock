@@ -1,0 +1,113 @@
+/* Barlow Semi Condensed, Copyright 2017 The Barlow Project Authors, under the SIL Open Font License 1.1. */
+@font-face { font-family: Barlow; font-weight: 400; src: url(data:font/woff2;base64,FONT_REGULAR) format("woff2"); }
+@font-face { font-family: Barlow; font-weight: 600; src: url(data:font/woff2;base64,FONT_BOLD) format("woff2"); }
+
+:root {
+  color-scheme: light;
+  --page: #e3eaed; --sheet: #f7f9fa; --ink: #12262f; --soft: #4a606b; --line: #c3cfd5;
+  --statement: #2a7fa8; --all: #b8322a; --writes: #bd7f00; --weak: #93a5af; --dot: #7d919c;
+  --error: #a3261f; --warning: #7d5400; --note: #1f6285; --good: #1d6b3c;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --page: #0d181e; --sheet: #14222b; --ink: #e4ecef; --soft: #9db0ba; --line: #314550;
+    --statement: #3f95bd; --all: #d64550; --writes: #bd9a10; --weak: #5c717d; --dot: #7e939f;
+    --error: #f0868d; --warning: #dcb73e; --note: #7cc0e0; --good: #6fc48f;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 400 17px/1.45 Barlow, "Arial Narrow", sans-serif; }
+header, main { max-width: 1180px; margin: 0 auto; padding: 0 32px; }
+header { padding-top: 40px; padding-bottom: 28px; }
+h1, h2, h3 { font-weight: 600; line-height: 1.15; margin: 0; text-wrap: balance; }
+h1 { font-size: clamp(32px, 5.2vw, 60px); letter-spacing: -0.01em; margin: 6px 0 14px; max-width: 18em; }
+h2 { font-size: 32px; overflow-wrap: anywhere; }
+h3 { font-size: 21px; }
+p { margin: 6px 0; max-width: 46em; }
+a { color: inherit; text-underline-offset: 3px; }
+.name { font-weight: 600; font-size: 21px; margin: 0; }
+section, nav { background: var(--sheet); padding: 28px 32px 36px; margin: 0 -32px 28px; }
+/* The waterline. */
+.migration { border-top: 8px solid var(--all); }
+.migration:not(:has(.findings .error)) { border-top-color: var(--statement); }
+.about { color: var(--soft); }
+
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; padding: 7px 18px 7px 0; vertical-align: top; border-bottom: 1px solid var(--line); }
+th { font-weight: 600; }
+.scroll { overflow-x: auto; }
+figure table { font-variant-numeric: tabular-nums; }
+
+.level { font-weight: 600; }
+.level.error { color: var(--error); }
+.level.warning { color: var(--warning); }
+.level.note { color: var(--note); }
+.findings { list-style: none; margin: 22px 0 8px; padding: 0; }
+.findings li { display: grid; grid-template-columns: 5.5em 1fr; padding: 12px 0; border-top: 1px solid var(--line); }
+.findings .level { font-size: 19px; line-height: 1.25; }
+.findings .allowed .level { color: var(--soft); }
+
+.legend { display: flex; flex-wrap: wrap; gap: 6px 22px; margin: 34px 0 0; color: var(--soft); }
+.legend span { display: inline-flex; align-items: center; gap: 8px; }
+.key { display: inline-block; width: 22px; height: 12px; }
+.key.dot { position: static; width: 2px; height: 12px; margin: 0 10px; }
+figure { margin: 26px 0 38px; }
+figcaption p { color: var(--soft); }
+.chart { margin-top: 14px; }
+.lane { display: grid; grid-template-columns: 250px 1fr; min-height: 27px; align-items: center; }
+.label { padding-right: 14px; overflow-wrap: anywhere; line-height: 1.2; }
+.label small { color: var(--soft); font-size: 15px; }
+.lane.lock .label::before { content: "Lock on "; color: var(--soft); }
+.track { position: relative; height: 27px; border-bottom: 1px solid var(--line); }
+.migration-lane .track { border-bottom-color: transparent; }
+.bar { position: absolute; top: 4px; height: 18px; min-width: 3px; color: #fff; font-size: 14px; line-height: 18px; text-align: center; overflow: hidden; }
+.bar::after { content: ""; position: absolute; inset: -4px 0; }
+.bar:focus-visible { outline: 3px solid var(--ink); outline-offset: 1px; z-index: 2; }
+.statement { background: var(--statement); box-shadow: inset -1px 0 var(--sheet); }
+.lock-all { background: var(--all); }
+.lock-writes { background: var(--writes); }
+.lock-weak { background: var(--weak); }
+.bar.lock-all, .bar.lock-writes, .bar.lock-weak { height: 10px; top: 8px; }
+.bar.wait, .key.wait { background: repeating-linear-gradient(90deg, var(--all) 0 5px, transparent 5px 8px); }
+.standstill { background: repeating-linear-gradient(135deg, var(--statement) 0 3px, var(--sheet) 3px 7px); }
+.bystander .bar { background: var(--ink); height: 10px; top: 8px; }
+.bar.broken { background: none; border-top: 2px dotted var(--error); height: 0; top: 13px; }
+.dot { position: absolute; top: 9px; width: 2px; height: 9px; background: var(--dot); }
+.axis { color: var(--soft); font-size: 15px; font-variant-numeric: tabular-nums; }
+.axis .track { border: 0; }
+.axis span { position: absolute; top: 0; padding-left: 5px; border-left: 2px solid var(--soft); line-height: 1; white-space: nowrap; }
+summary { cursor: pointer; margin-top: 8px; width: fit-content; }
+:focus-visible { outline: 3px solid var(--statement); outline-offset: 2px; }
+
+.tip { position: absolute; max-width: min(430px, calc(100vw - 16px)); padding: 9px 13px; background: var(--ink); color: var(--sheet); pointer-events: none; z-index: 5; overflow-wrap: anywhere; }
+.tip p { margin: 2px 0 0; }
+
+pre { font: 15px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.safe { background: var(--page); padding: 18px 20px; margin-top: 12px; max-height: 480px; overflow: auto; white-space: pre; overflow-wrap: normal; }
+.statements { padding-left: 1.6em; }
+.statements li { padding: 10px 0; }
+.statements li::marker { font-weight: 600; }
+dl { margin: 8px 0 0; }
+dl div { display: grid; grid-template-columns: 5em 1fr; }
+dt { color: var(--soft); }
+dd { margin: 0; }
+.checks { list-style: none; padding: 0; margin: 12px 0; }
+.checks b { display: inline-block; width: 2em; color: var(--good); }
+.checks .no b { color: var(--error); }
+
+@media (max-width: 700px) {
+  header, main { padding-left: 18px; padding-right: 18px; }
+  section, nav { margin-left: -18px; margin-right: -18px; padding: 22px 18px 28px; }
+  h2 { font-size: 27px; }
+  .findings li { grid-template-columns: 1fr; gap: 2px; }
+  .lane { grid-template-columns: 1fr; }
+  .label { padding-top: 7px; }
+  .axis .label { display: none; }
+  .axis span:nth-child(even) { display: none; }
+  nav td, nav th { padding-right: 10px; }
+}
+@media print {
+  .safe { max-height: none; white-space: pre-wrap; }
+  * { print-color-adjust: exact; }
+}
