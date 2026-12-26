@@ -36,7 +36,7 @@ type Blocked struct {
 	Since int `json:"since"`
 }
 
-// Read says how much of a table a statement went through from one end to the other.
+// Read says how many rows of a table a statement went through.
 type Read struct {
 	Table  string `json:"table"`
 	Tuples int64  `json:"tuples"`
@@ -211,7 +211,7 @@ func (in *inspector) control(ctx context.Context, i int) (*Result, error) {
 func (in *inspector) inside(ctx context.Context, i int) (*Result, error) {
 	step, result := in.plan.Steps[i], &Result{Step: i}
 	in.c.OnNotice = func(e *pgwire.Error) { result.Notices = append(result.Notices, e.Severity+": "+e.Message) }
-	before, err := in.counters(ctx, in.c, "pg_stat_xact_all_tables")
+	before, err := in.counters(ctx, in.c, true)
 	if err != nil {
 		return nil, err
 	}
@@ -226,7 +226,7 @@ func (in *inspector) inside(ctx context.Context, i int) (*Result, error) {
 	if err := in.newLocks(ctx, result); err != nil {
 		return nil, err
 	}
-	after, err := in.counters(ctx, in.c, "pg_stat_xact_all_tables")
+	after, err := in.counters(ctx, in.c, true)
 	if err != nil {
 		return nil, err
 	}
@@ -317,11 +317,16 @@ func sortLocks(locks []Lock) {
 
 type counter struct{ read, written int64 }
 
-// counters reads how many rows were read by going through whole tables, and how
-// many were written. The server counts that for every statement, also for the
-// scans inside of ALTER TABLE.
-func (in *inspector) counters(ctx context.Context, c *pgwire.Conn, view string) (map[string]counter, error) {
-	r, err := c.Query(ctx, `SELECT CASE schemaname WHEN 'public' THEN '' ELSE schemaname || '.' END || relname, seq_tup_read, n_tup_ins + n_tup_upd + n_tup_del
+// counters reads how many rows were read, from the tables or from their indexes,
+// and how many were written. The server counts that for every statement, also for
+// what ALTER TABLE does inside. With own, only this transaction counts.
+func (in *inspector) counters(ctx context.Context, c *pgwire.Conn, own bool) (map[string]counter, error) {
+	view, function := "pg_stat_all_tables", "pg_stat_get_tuples_returned"
+	if own {
+		view, function = "pg_stat_xact_all_tables", "pg_stat_get_xact_tuples_returned"
+	}
+	r, err := c.Query(ctx, `SELECT CASE schemaname WHEN 'public' THEN '' ELSE schemaname || '.' END || relname,
+			seq_tup_read + coalesce((SELECT sum(`+function+`(i.indexrelid)) FROM pg_index i WHERE i.indrelid = relid), 0)::bigint, n_tup_ins + n_tup_upd + n_tup_del
 		FROM `+view+` WHERE schemaname NOT LIKE 'pg\_%' AND schemaname <> 'information_schema'`)
 	if err != nil {
 		return nil, err
@@ -346,7 +351,7 @@ func (in *inspector) flushedCounters(ctx context.Context) (map[string]counter, e
 	if _, err := in.watcher.Query(ctx, "SELECT pg_stat_clear_snapshot()"); err != nil {
 		return nil, err
 	}
-	return in.counters(ctx, in.watcher, "pg_stat_all_tables")
+	return in.counters(ctx, in.watcher, false)
 }
 
 func (in *inspector) compareCounters(result *Result, before, after map[string]counter) {

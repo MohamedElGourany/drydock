@@ -201,6 +201,7 @@ func TestFuture(t *testing.T) {
 	const migration = `ALTER TABLE users ADD UNIQUE (name), ALTER age SET NOT NULL, ADD CHECK (age > 17), ADD new int NOT NULL DEFAULT 0;
 		ALTER TABLE orders ALTER code TYPE int USING code::int, ALTER label TYPE varchar(3), ADD FOREIGN KEY (user_id) REFERENCES users`
 	d := pgtest.Database(t, `CREATE TABLE users (id int PRIMARY KEY, name text, age int); CREATE TABLE orders (user_id int, code text, label varchar(40))`)
+	// orders comes first by name, but needs the rows of users.
 	c := pgtest.Connect(t, d)
 	before, err := catalog.Read(ctx, c)
 	if err != nil {
@@ -217,6 +218,9 @@ func TestFuture(t *testing.T) {
 		t.Fatalf("%v, %q", err, data.Notes)
 	}
 	pgtest.Run(t, c, migration)
+	if n := pgtest.Run(t, c, "SELECT count(user_id) FROM orders").Rows[0].Int(0); n != 500 {
+		t.Errorf("only %d orders have a user", n)
+	}
 	if sql, _ := data.NewRow(before.Table("users"), false, 1); strings.Contains(sql, "age") {
 		t.Errorf("the application knows of the new NOT NULL: %s", sql)
 	}

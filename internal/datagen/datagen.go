@@ -148,6 +148,7 @@ func (f *filler) fill(ctx context.Context, t *catalog.Table) error {
 	}
 	f.active[t.OID] = true
 	defer delete(f.active, t.OID)
+	t = f.withFuture(t)
 	for _, fk := range t.Constraints {
 		if parent := f.schema.ByOID(fk.RefTable); fk.Type == "f" && parent != nil {
 			if err := f.fill(ctx, f.root(parent)); err != nil {
@@ -155,7 +156,6 @@ func (f *filler) fill(ctx context.Context, t *catalog.Table) error {
 			}
 		}
 	}
-	t = f.withFuture(t)
 	d := &tableData{table: t, exprs: map[int]func(string) string{}, computed: true}
 	r, err := f.c.Query(ctx, "SELECT count(*) FROM "+t.SQL())
 	if err != nil {
