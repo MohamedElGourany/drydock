@@ -34,7 +34,23 @@ type LockSpan struct {
 	Table   string        `json:"table"`
 	Mode    lockmode.Mode `json:"mode"`
 	Waiting bool          `json:"waiting,omitempty"`
+	// Span is the likely time, for a drawing. Sure is the time in which it was
+	// certainly there, which is negative if there was only one sample. Around is the
+	// time in which it was seen at all.
 	Span
+	Sure   Span `json:"-"`
+	Around Span `json:"-"`
+}
+
+// Within tells if a lock was taken by a statement that ran in the given time and
+// that is not in a transaction with others, and for how long it was certainly held.
+// A lock of the statement before is never mistaken for one of this statement, no
+// matter how slow the samples were: whoever saw it had asked before it was gone.
+func (l LockSpan) Within(step Span) (float64, bool) {
+	if inside := min(l.Sure.End, step.End) - max(l.Sure.Start, step.Start); inside > 0 {
+		return inside, true
+	}
+	return 0, l.Around.Start >= step.Start && l.Around.End <= step.End
 }
 
 // ProbeLine is what one query of the application went through.
@@ -168,12 +184,17 @@ func Load(ctx context.Context, d *cluster.Scratch, plan Plan, probes []Probe, by
 		t.Bystander = append(t.Bystander, since(begin, s.start, s.end))
 	}
 	for _, l := range locks {
+		at := func(s span) Span { return since(begin, s.start, s.end) }
+		found := LockSpan{Mode: l.mode, Waiting: !l.granted, Span: at(l.likely()), Sure: at(l.sure()), Around: at(l.around())}
 		if rel, ok := rels[l.relation]; ok && rel.name == rel.table {
-			t.Locks = append(t.Locks, LockSpan{rel.name, l.mode, !l.granted, since(begin, l.start, l.end)})
-		} else if !l.granted && l.relation == 0 {
+			found.Table = rel.name
+		} else if l.granted || l.relation != 0 {
+			continue
+		} else {
 			// It waits for a transaction to end, as CREATE INDEX CONCURRENTLY does.
-			t.Locks = append(t.Locks, LockSpan{"", lockmode.None, true, since(begin, l.start, l.end)})
+			found.Mode = lockmode.None
 		}
+		t.Locks = append(t.Locks, found)
 	}
 	slices.SortFunc(t.Locks, func(a, b LockSpan) int {
 		return cmpFloat(a.Start, b.Start, strings.Compare(a.Table, b.Table))
@@ -326,7 +347,8 @@ func line(p *prober, calls []call, waits []wait, pid int, begin time.Duration) P
 	for _, c := range calls {
 		s := since(begin, c.start, c.end)
 		waited := slices.ContainsFunc(waits, func(w wait) bool {
-			return w.pid == p.conn.PID() && w.start < c.end && w.end > c.start && slices.Contains(w.blockers, pid)
+			// The pause between two calls is longer than the one between two samples.
+			return w.pid == p.conn.PID() && w.start < c.end && w.end+pollInterval > c.start && slices.Contains(w.blockers, pid)
 		})
 		if waited {
 			l.Waits = append(l.Waits, s)

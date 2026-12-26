@@ -25,7 +25,9 @@ One run cannot answer all. Stopping after each statement is exact and ruins the 
 
 A statement that would be its own transaction is put into one by hand, and the run stops before the `COMMIT`. Locks on tables are kept until the end of the transaction, so at this point *everything* the statement locked is still there to see in `pg_locks`, from another session. Nothing depends on being quick enough.
 
-The exceptions are statements that manage transactions themselves, such as `CREATE INDEX CONCURRENTLY`. They are watched with a sample every 2 ms, here and again in the load run, where they take longer. For these, a shorter lock can be missed. The queue run makes up for a part of that: with a long transaction in the way, `CONCURRENTLY` stands still in the middle, and the queries show that nobody waits behind it.
+The exceptions are statements that manage transactions themselves, such as `CREATE INDEX CONCURRENTLY`. They are watched with a sample every 2 ms, here and again in the load run, where they take longer. For these, a shorter lock can be missed. A sample can also be late: on a busy machine, the answer may show a lock of the statement before. So the time of the question and the time of the answer are both kept. A lock was certainly there from the first answer to the last question that showed it, and it is only blamed on a statement if that time, or a whole sample, lies within the statement. Not every lock lasts for the whole statement either. `VACUUM` needs an exclusive one for a moment, to cut off empty pages, so the share of the time is measured as well. And `REINDEX CONCURRENTLY` locks the old indexes exclusively before it removes them, when it has already waited until nobody uses them. A lock on an index that is gone afterwards does not count.
+
+The queue run makes up for a part of what sampling misses: with a long transaction in the way, `CONCURRENTLY` stands still in the middle, and the queries show that nobody waits behind it.
 
 Only relations that were committed before the migration count. They are looked up from the other session, which cannot see anything else. So locks on a new table never lead to a finding.
 

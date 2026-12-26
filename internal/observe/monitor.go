@@ -64,12 +64,27 @@ type held struct {
 	granted  bool
 }
 
-type heldSpan struct {
-	held
-	span
+// seen says what samples prove about a lock. A sample shows the state at some
+// moment between the question and the answer, and on a busy machine these can lie
+// far apart. So the lock was certainly there from the first answer to the last
+// question, and it was there at some time between the first question and the last
+// answer.
+type seen struct {
+	asked, answered         time.Duration // of the first sample with the lock
+	lastAsked, lastAnswered time.Duration
 }
 
-// wait is a session that stood still because of a lock.
+func (s seen) sure() span   { return span{s.answered, s.lastAsked} }
+func (s seen) around() span { return span{s.asked, s.lastAnswered} }
+func (s seen) likely() span { return span{s.answered, s.lastAnswered} }
+
+type heldSpan struct {
+	held
+	seen
+}
+
+// wait is a session that stood still because of a lock, from the first to the last
+// question whose answer showed that.
 type wait struct {
 	pid      int
 	relation uint32 // 0 for a lock on a row
@@ -89,7 +104,7 @@ type monitor struct {
 	start time.Time
 
 	mu     sync.Mutex
-	active map[held]span
+	active map[held]seen
 	locks  []heldSpan
 	waits  map[int]*wait
 	past   []wait
@@ -110,7 +125,7 @@ func startMonitor(ctx context.Context, d *cluster.Scratch, pid int, rels relatio
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	m := &monitor{conn: conn, pid: pid, rels: rels, start: start, active: map[held]span{}, waits: map[int]*wait{}, cancel: cancel, done: make(chan struct{})}
+	m := &monitor{conn: conn, pid: pid, rels: rels, start: start, active: map[held]seen{}, waits: map[int]*wait{}, cancel: cancel, done: make(chan struct{})}
 	if err := m.look(ctx); err != nil {
 		cancel()
 		conn.Close()
@@ -144,14 +159,15 @@ const lockQuery = `SELECT l.pid, l.locktype, l.relation, l.mode, l.granted, CASE
 
 // look takes one sample.
 func (m *monitor) look(ctx context.Context) error {
+	asked := time.Since(m.start)
 	r, err := m.conn.Query(ctx, lockQuery, m.pid, m.rels.oids())
 	if err != nil {
 		return err
 	}
-	now := time.Since(m.start)
+	answered := time.Since(m.start)
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	seen := map[held]bool{}
+	present := map[held]bool{}
 	waiting := map[int]bool{}
 	for _, row := range r.Rows {
 		pid, rel, mode, granted := int(row.Int(0)), uint32(row.Int(2)), lockmode.Parse(row.String(3)), row.Bool(4)
@@ -159,18 +175,22 @@ func (m *monitor) look(ctx context.Context) error {
 			// The migration may also wait for something other than a table, such as
 			// the end of a transaction. That is kept with the relation 0.
 			h := held{rel, mode, granted}
-			seen[h] = true
-			if _, ok := m.active[h]; !ok {
-				m.active[h] = span{start: now}
+			present[h] = true
+			s, known := m.active[h]
+			if !known {
+				s = seen{asked: asked, answered: answered}
 			}
+			s.lastAsked, s.lastAnswered = asked, answered
+			m.active[h] = s
 		}
 		if granted {
 			continue
 		}
 		waiting[pid] = true
 		if m.waits[pid] == nil {
-			m.waits[pid] = &wait{pid: pid, relation: rel, mode: mode, span: span{start: now}}
+			m.waits[pid] = &wait{pid: pid, relation: rel, mode: mode, span: span{start: asked}}
 		}
+		m.waits[pid].end = asked
 		for _, blocker := range numbers(row.Strings(5)) {
 			if w := m.waits[pid]; !slices.Contains(w.blockers, blocker) {
 				w.blockers = append(w.blockers, blocker)
@@ -178,14 +198,13 @@ func (m *monitor) look(ctx context.Context) error {
 		}
 	}
 	for h, s := range m.active {
-		if !seen[h] {
-			m.locks = append(m.locks, heldSpan{h, span{s.start, now}})
+		if !present[h] {
+			m.locks = append(m.locks, heldSpan{h, s})
 			delete(m.active, h)
 		}
 	}
 	for pid, w := range m.waits {
 		if !waiting[pid] {
-			w.end = now
 			m.past = append(m.past, *w)
 			delete(m.waits, pid)
 		}
@@ -235,12 +254,10 @@ func (m *monitor) stop() ([]heldSpan, []wait, error) {
 	defer m.conn.Close()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	now := time.Since(m.start)
 	for h, s := range m.active {
-		m.locks = append(m.locks, heldSpan{h, span{s.start, now}})
+		m.locks = append(m.locks, heldSpan{h, s})
 	}
 	for _, w := range m.waits {
-		w.end = now
 		m.past = append(m.past, *w)
 	}
 	return m.locks, m.past, m.err

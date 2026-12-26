@@ -588,10 +588,6 @@ func (j *job) evaluate(parts []observe.Plan, say func(string)) (*evaluation, err
 	return ev, nil
 }
 
-// clearlyInside is many samples long, and well below the time for which a long
-// transaction makes a statement stand still. In milliseconds.
-const clearlyInside = 100
-
 // addSampledLocks completes the locks of statements that run outside of a
 // transaction. With the few rows of the inspection, they can be over before a
 // sample is taken. With many rows they take longer, and with a long transaction in
@@ -615,8 +611,8 @@ func (ev *evaluation) addSampledLocks(run *observe.Timeline) {
 		}
 		held, waited := map[key]float64{}, map[key]bool{}
 		for _, l := range run.Locks {
-			inside := min(l.End, step.End) - max(l.Start, step.Start)
-			if l.Table == "" || inside < l.Length()/2 || inside < 0 {
+			inside, ok := l.Within(step.Span)
+			if l.Table == "" || !ok {
 				continue
 			}
 			held[key{l.Table, l.Mode}] += inside
@@ -635,13 +631,7 @@ func (ev *evaluation) addSampledLocks(run *observe.Timeline) {
 				}
 				continue
 			}
-			// A sample at the beginning of this step can still show a lock of the one
-			// before. So a lock that an earlier step is known to take has to be there for
-			// long enough to leave no doubt.
-			before := slices.ContainsFunc(ev.in.Results[:i], func(p observe.Result) bool { return slices.ContainsFunc(p.Locks, same) })
-			if !before || inside >= clearlyInside {
-				r.Locks = append(r.Locks, observe.Lock{Relation: k.table, Table: k.table, Mode: k.mode, Since: r.Step, Share: share})
-			}
+			r.Locks = append(r.Locks, observe.Lock{Relation: k.table, Table: k.table, Mode: k.mode, Since: r.Step, Share: share})
 		}
 		observe.SortLocks(r.Locks)
 	}

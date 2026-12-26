@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/MohamedElGourany/drydock/internal/catalog"
 	"github.com/MohamedElGourany/drydock/internal/cluster"
@@ -133,5 +134,31 @@ func TestTimeAndDigest(t *testing.T) {
 	}
 	if !reflect.DeepEqual(differ, []string{"orders.code"}) || after["orders.extra"] == "" {
 		t.Errorf("different: %q", differ)
+	}
+}
+
+// A sample can take a long time on a busy machine. The answer then shows a lock
+// that is long gone, and it must not be blamed on the statement that runs now.
+func TestSlowSamplesDoNotBlameTheNextStatement(t *testing.T) {
+	ms := func(asked, answered, lastAsked, lastAnswered time.Duration) LockSpan {
+		s := seen{asked * time.Millisecond, answered * time.Millisecond, lastAsked * time.Millisecond, lastAnswered * time.Millisecond}
+		return LockSpan{Sure: since(0, s.sure().start, s.sure().end), Around: since(0, s.around().start, s.around().end)}
+	}
+	step := Span{Start: 100, End: 900}
+	for _, test := range []struct {
+		name   string
+		lock   LockSpan
+		inside float64
+		found  bool
+	}{
+		{"asked before the statement, answered long after", ms(98, 400, 98, 400), 0, false},
+		{"seen often before it, and once late", ms(10, 12, 99, 500), 0, false},
+		{"a lock of the statement after it", ms(850, 1200, 1300, 1301), 0, false},
+		{"held by the statement", ms(110, 112, 600, 602), 488, true},
+		{"seen once", ms(500, 502, 500, 502), 0, true},
+	} {
+		if inside, found := test.lock.Within(step); inside != test.inside || found != test.found {
+			t.Errorf("%s: got %v, %v", test.name, inside, found)
+		}
 	}
 }

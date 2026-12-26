@@ -150,7 +150,8 @@ func TestMomentaryLocksAreNotTakenForLongOnes(t *testing.T) {
 		return []observe.StepSpan{{Step: 0, Span: observe.Span{Start: start, End: end}}}
 	}
 	exclusive := func(start, end float64, waiting bool) observe.LockSpan {
-		return observe.LockSpan{Table: "logs", Mode: lockmode.AccessExclusive, Waiting: waiting, Span: observe.Span{Start: start, End: end}}
+		s := observe.Span{Start: start, End: end}
+		return observe.LockSpan{Table: "logs", Mode: lockmode.AccessExclusive, Waiting: waiting, Sure: s, Around: s}
 	}
 	for _, test := range []struct {
 		name  string

@@ -200,7 +200,7 @@ flowchart LR
 ## Limits
 
 - **It runs the SQL that you give it**, as a superuser of its own temporary server. A migration can start programs on that machine. Treat it like the tests of a pull request: do not run it for strangers with secrets at hand.
-- Everything was tested with PostgreSQL 16. CI is set up for 14 to 17. Version 18 may work, but is not looked at.
+- The tests pass with PostgreSQL 14, 15, 16, 17 and 18, and CI runs them on all five. What is new in 18 is not made use of: the advice does not know that a foreign key on a partitioned table can be `NOT VALID` there, and the names that `NOT NULL` constraints now have are not compared. The times above come from 16.
 - The rows are made up. A migration that fails on real data can pass here, so the report has queries to look for such rows. A statement that changes only rows with a rare value may find none.
 - Checks with regular expressions, some types, and partitions by several columns or by text are too much for the generator. The table then stays empty, and the report says so. An expression in `columns` of `drydock.json` helps.
 - Locks of statements outside of transactions are sampled every 2 ms, so a shorter one can be missed.
