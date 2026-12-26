@@ -26,6 +26,11 @@ func (e Estimate) plus(other Estimate) Estimate {
 	return Estimate{max(e.Rows, other.Rows), e.Low + other.Low, e.Mid + other.Mid, e.High + other.High, e.Grows || other.Grows}
 }
 
+func (e Estimate) times(share float64) Estimate {
+	e.Low, e.Mid, e.High = e.Low*share, e.Mid*share, e.High*share
+	return e
+}
+
 const (
 	// closeFactor is the uncertainty of an estimate for a size that was measured.
 	closeFactor = 1.3

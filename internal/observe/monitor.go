@@ -21,6 +21,8 @@ type relation struct {
 	table string
 }
 
+func (r relation) isIndex() bool { return r.kind == "i" || r.kind == "I" }
+
 type relations map[uint32]relation
 
 func readRelations(ctx context.Context, c *pgwire.Conn) (relations, error) {
@@ -98,6 +100,9 @@ type monitor struct {
 }
 
 const pollInterval = 2 * time.Millisecond
+
+// SampleMilliseconds is the time between two looks.
+const SampleMilliseconds = float64(pollInterval) / float64(time.Millisecond)
 
 func startMonitor(ctx context.Context, d *cluster.Scratch, pid int, rels relations, start time.Time) (*monitor, error) {
 	conn, err := d.Connect(ctx, "drydock monitor")

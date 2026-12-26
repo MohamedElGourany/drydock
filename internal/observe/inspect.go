@@ -21,6 +21,10 @@ type Lock struct {
 	Mode     lockmode.Mode `json:"mode"`
 	// Since is the step that took it.
 	Since int `json:"since"`
+	// Share is the part of the step during which it was held, for statements that
+	// run outside of a transaction. They can take a lock for a moment only. It is 0
+	// if that was not measured.
+	Share float64 `json:"share,omitempty"`
 }
 
 // Blocked is a query that had to wait while the migration held its locks.
@@ -266,15 +270,6 @@ func (in *inspector) alone(ctx context.Context, i int) (*Result, error) {
 	} else {
 		result.Tag = r.Tag
 	}
-	for _, l := range locks {
-		if rel, ok := in.rels[l.relation]; ok && l.granted {
-			lock := Lock{rel.name, rel.table, l.mode, i}
-			if !slices.Contains(result.Locks, lock) {
-				result.Locks = append(result.Locks, lock)
-			}
-		}
-	}
-	SortLocks(result.Locks)
 	after, err := in.flushedCounters(ctx)
 	if err != nil {
 		return nil, err
@@ -285,6 +280,23 @@ func (in *inspector) alone(ctx context.Context, i int) (*Result, error) {
 		return nil, err
 	}
 	in.compareSchemas(result, step, schema)
+	for _, l := range locks {
+		rel, ok := in.rels[l.relation]
+		if !ok || !l.granted {
+			continue
+		}
+		// REINDEX and DROP INDEX with CONCURRENTLY lock the old index exclusively at
+		// the very end, to remove it. By then they have waited until nobody uses it
+		// any more, so this lock is in nobody's way.
+		if _, index := schema.OwnerOf(rel.oid); index == nil && rel.isIndex() {
+			continue
+		}
+		lock := Lock{Relation: rel.name, Table: rel.table, Mode: l.mode, Since: i}
+		if !slices.Contains(result.Locks, lock) {
+			result.Locks = append(result.Locks, lock)
+		}
+	}
+	SortLocks(result.Locks)
 	return result, nil
 }
 
@@ -297,7 +309,7 @@ func (in *inspector) newLocks(ctx context.Context, result *Result) error {
 	}
 	for _, row := range r.Rows {
 		rel := in.rels[uint32(row.Int(0))]
-		lock := Lock{rel.name, rel.table, lockmode.Parse(row.String(1)), result.Step}
+		lock := Lock{Relation: rel.name, Table: rel.table, Mode: lockmode.Parse(row.String(1)), Since: result.Step}
 		if !slices.ContainsFunc(in.held, func(h Lock) bool { return h.Relation == lock.Relation && h.Mode == lock.Mode }) {
 			result.Locks = append(result.Locks, lock)
 		}
@@ -349,7 +361,14 @@ func (in *inspector) flushedCounters(ctx context.Context) (map[string]counter, e
 			return nil, err
 		}
 	} else {
-		time.Sleep(time.Second)
+		// Version 14 has no such function. A session only reports at the end of a
+		// transaction, and not more often than twice a second, and what is read can be
+		// half a second old. So: wait, have it report, and wait again.
+		sleep(ctx, 600*time.Millisecond)
+		if _, err := in.c.Query(ctx, "SELECT 1"); err != nil {
+			return nil, err
+		}
+		sleep(ctx, 600*time.Millisecond)
 	}
 	if _, err := in.watcher.Query(ctx, "SELECT pg_stat_clear_snapshot()"); err != nil {
 		return nil, err

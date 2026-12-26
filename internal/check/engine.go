@@ -596,6 +596,11 @@ const clearlyInside = 100
 // transaction. With the few rows of the inspection, they can be over before a
 // sample is taken. With many rows they take longer, and with a long transaction in
 // the way they stand still, with a lock in hand or waiting for one.
+//
+// Such a statement does not keep every lock to its end. VACUUM, for example, needs
+// an exclusive one for a moment, to cut off empty pages. So the share of the time
+// is noted. If the statement had to wait for the lock, it needs it for its work, and
+// that counts as all of the time.
 func (ev *evaluation) addSampledLocks(run *observe.Timeline) {
 	for i := range ev.in.Results {
 		r := &ev.in.Results[i]
@@ -604,20 +609,38 @@ func (ev *evaluation) addSampledLocks(run *observe.Timeline) {
 			continue
 		}
 		step := run.Steps[at]
+		type key struct {
+			table string
+			mode  lockmode.Mode
+		}
+		held, waited := map[key]float64{}, map[key]bool{}
 		for _, l := range run.Locks {
-			known := slices.ContainsFunc(r.Locks, func(have observe.Lock) bool { return have.Relation == l.Table && have.Mode == l.Mode })
-			if known || l.Table == "" || l.Start > step.End || l.End < step.Start {
+			inside := min(l.End, step.End) - max(l.Start, step.Start)
+			if l.Table == "" || inside < l.Length()/2 || inside < 0 {
+				continue
+			}
+			held[key{l.Table, l.Mode}] += inside
+			waited[key{l.Table, l.Mode}] = waited[key{l.Table, l.Mode}] || l.Waiting
+		}
+		for k, inside := range held {
+			same := func(have observe.Lock) bool { return have.Relation == k.table && have.Mode == k.mode }
+			// Rounded up by a sample at each end.
+			share := min((inside+2*observe.SampleMilliseconds)/max(step.Length(), 1), 1)
+			if waited[k] {
+				share = 1
+			}
+			if known := slices.IndexFunc(r.Locks, same); known >= 0 {
+				if r.Locks[known].Share == 0 {
+					r.Locks[known].Share = share
+				}
 				continue
 			}
 			// A sample at the beginning of this step can still show a lock of the one
 			// before. So a lock that an earlier step is known to take has to be there for
 			// long enough to leave no doubt.
-			inside := min(l.End, step.End) - max(l.Start, step.Start)
-			before := slices.ContainsFunc(ev.in.Results[:i], func(p observe.Result) bool {
-				return slices.ContainsFunc(p.Locks, func(have observe.Lock) bool { return have.Relation == l.Table && have.Mode == l.Mode })
-			})
-			if before && inside >= clearlyInside || !before && inside >= l.Length()/2 {
-				r.Locks = append(r.Locks, observe.Lock{Relation: l.Table, Table: l.Table, Mode: l.Mode, Since: r.Step})
+			before := slices.ContainsFunc(ev.in.Results[:i], func(p observe.Result) bool { return slices.ContainsFunc(p.Locks, same) })
+			if !before || inside >= clearlyInside {
+				r.Locks = append(r.Locks, observe.Lock{Relation: k.table, Table: k.table, Mode: k.mode, Since: r.Step, Share: share})
 			}
 		}
 		observe.SortLocks(r.Locks)

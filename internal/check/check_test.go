@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/MohamedElGourany/drydock/internal/catalog"
+	"github.com/MohamedElGourany/drydock/internal/lockmode"
 	"github.com/MohamedElGourany/drydock/internal/observe"
 	"github.com/MohamedElGourany/drydock/internal/pgtest"
 	"github.com/MohamedElGourany/drydock/internal/source"
@@ -141,6 +142,33 @@ func TestStatementsOutsideOfTransactionsNameTheirTables(t *testing.T) {
 	}
 }
 
+// Some locks of such statements are there for a moment only, or on something that
+// nobody uses any more. Whether a sample catches them is chance, so here they are
+// always caught.
+func TestMomentaryLocksAreNotTakenForLongOnes(t *testing.T) {
+	step := func(start, end float64) []observe.StepSpan {
+		return []observe.StepSpan{{Step: 0, Span: observe.Span{Start: start, End: end}}}
+	}
+	exclusive := func(start, end float64, waiting bool) observe.LockSpan {
+		return observe.LockSpan{Table: "logs", Mode: lockmode.AccessExclusive, Waiting: waiting, Span: observe.Span{Start: start, End: end}}
+	}
+	for _, test := range []struct {
+		name  string
+		run   observe.Timeline
+		share float64
+	}{
+		{"cutting off empty pages", observe.Timeline{Steps: step(0, 1000), Locks: []observe.LockSpan{exclusive(990, 996, false)}}, 0.01},
+		{"the whole time", observe.Timeline{Steps: step(0, 1000), Locks: []observe.LockSpan{exclusive(2, 1000, false)}}, 1},
+		{"after it had to wait", observe.Timeline{Steps: step(0, 450), Locks: []observe.LockSpan{exclusive(2, 400, true), exclusive(400, 450, false)}}, 1},
+	} {
+		ev := &evaluation{in: &observe.Inspection{Results: []observe.Result{{Alone: true}}}}
+		ev.addSampledLocks(&test.run)
+		if locks := ev.in.Results[0].Locks; len(locks) != 1 || math.Abs(locks[0].Share-test.share) > 0.001 {
+			t.Errorf("%s: got %+v", test.name, locks)
+		}
+	}
+}
+
 func TestMigrationsThatFail(t *testing.T) {
 	broken := migration(t, "broken", "ALTER TABLE orders ADD x int; ALTER TABLE nothing ADD x int")
 	report := run(t, quick(t, broken, migration(t, "next", "SELECT 1")))
@@ -161,8 +189,9 @@ func TestMigrationsThatFail(t *testing.T) {
 // Each migration sees what the one before it did.
 func TestMigrationsBuildOnEachOther(t *testing.T) {
 	report := run(t, quick(t, migration(t, "1", "CREATE TABLE extra (id int PRIMARY KEY)"), migration(t, "2", "ALTER TABLE extra ADD x int DEFAULT random()")))
-	if f := report.Migrations[1].finding(BlocksReads); f == nil || f.Table != "extra" {
-		t.Errorf("got %+v", report.Migrations[1].Findings)
+	m := report.Migrations[1]
+	if s := m.Statements[0]; s.Error != "" || !slices.Equal(s.Rewritten, []string{"extra"}) || len(m.Findings) == 0 {
+		t.Errorf("got %+v and %+v", s, m.Findings)
 	}
 }
 

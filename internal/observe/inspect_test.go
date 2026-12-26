@@ -188,6 +188,22 @@ func TestInspectConcurrently(t *testing.T) {
 	}
 }
 
+// At the end, the old indexes are locked exclusively and removed. Nobody uses them
+// at that point, so these locks must not be reported, whether a sample catches them
+// or not.
+func TestLocksOnReplacedIndexes(t *testing.T) {
+	d, _ := prepare(t, shop, 300, "orders")
+	for range 10 {
+		in := inspect(t, d, planOf(t, "REINDEX TABLE CONCURRENTLY orders", false), nil)
+		if in.Err != nil {
+			t.Fatal(in.Err)
+		}
+		if locks := in.Results[0].Locks; len(locks) > 0 && locks[0].Mode.BlocksWrites() {
+			t.Fatalf("got %+v", locks)
+		}
+	}
+}
+
 // In one transaction, a lock that was taken early stays until the end.
 func TestLocksStayUntilCommit(t *testing.T) {
 	d, probes := prepare(t, shop, 300, "orders", "users")

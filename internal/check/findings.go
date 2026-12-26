@@ -20,6 +20,8 @@ type window struct {
 	est         Estimate
 	// slowest is the step that takes most of the time.
 	slowest int
+	// share is the part of the time in which the lock is held, if that is known.
+	share float64
 }
 
 type windows struct {
@@ -41,6 +43,9 @@ func (j *job) findWindows(ev *evaluation) windows {
 			if ev.estimates[i].Mid > ev.estimates[win.slowest].Mid {
 				win.slowest = i
 			}
+		}
+		if win.share > 0 {
+			win.est = win.est.times(win.share)
 		}
 		into := w.writes
 		if k.reads {
@@ -73,7 +78,7 @@ func (j *job) findWindows(ev *evaluation) windows {
 				}
 				k := key{name, reads}
 				if r.Alone {
-					keep(k, &window{table: name, mode: l.Mode, first: r.Step, last: r.Step, slowest: r.Step})
+					keep(k, &window{table: name, mode: l.Mode, first: r.Step, last: r.Step, slowest: r.Step, share: l.Share})
 				} else if open[k] == nil {
 					open[k] = &window{table: name, mode: l.Mode, first: r.Step, slowest: r.Step}
 				}
