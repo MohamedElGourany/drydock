@@ -81,7 +81,10 @@ type MigrationReport struct {
 	// Queue ran next to an application, with a long transaction in the way.
 	Queue  *observe.Timeline `json:"queue,omitempty"`
 	Tables []TableReport     `json:"tables,omitempty"`
-	Notes  []string          `json:"notes,omitempty"`
+	// Prechecks are queries for the real database that find rows on which the
+	// migration would fail.
+	Prechecks []string `json:"prechecks,omitempty"`
+	Notes     []string `json:"notes,omitempty"`
 }
 
 // TableReport says how many rows a table is taken to have.

@@ -48,6 +48,7 @@ func run(t *testing.T, opt Options) *Report {
 	return report
 }
 
+// migration has all statements in one transaction, as most tools do it.
 func migration(t *testing.T, name, up string) source.Migration {
 	return source.Migration{Name: name, Path: name + ".sql", Up: split(t, up), OneTransaction: true}
 }
@@ -93,7 +94,7 @@ func TestEveryRecipe(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			report := run(t, Options{Schema: split(t, shop), Targets: []source.Migration{migration(t, "m", test.sql)},
-				Sizes: []int64{1000, 12000}, MaxBlocking: DefaultMaxBlocking, AssumedRows: 20_000_000})
+				Sizes: []int64{1000, 12000}, AssumedRows: 20_000_000, Repeats: 1})
 			m := report.Migrations[0]
 			for _, f := range m.Findings {
 				t.Logf("%s %s: %s %s", f.Level, f.Rule, f.Title, f.Detail)

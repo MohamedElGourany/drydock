@@ -81,6 +81,9 @@
 {{end}}{{end}}
 
 {{with .Reversal}}{{if and .Works .SchemaSame (not .LostValues)}}<h3>The way back works</h3><p>Up, down and up again gave the same schema and the same data.</p>{{end}}{{end}}
+{{if .Prechecks}}<h3>Before you run it</h3><p>{{precheck}}</p>
+<pre>{{range .Prechecks}}{{clean .}};
+{{end}}</pre>{{end}}
 {{if .Notes}}<h3>Notes</h3><ul>{{range .Notes}}<li>{{clean .}}</li>{{end}}</ul>{{end}}
 </section>
 {{end}}

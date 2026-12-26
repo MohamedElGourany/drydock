@@ -106,6 +106,10 @@ func markdown(r *check.Report, details bool) string {
 				fmt.Fprintf(&b, "\nThere is no safer version of statement %d: %s.\n", g.Statement, escape(g.Reason))
 			}
 		}
+		if details && len(m.Prechecks) > 0 {
+			b.WriteString("\n<details><summary>Queries that find real rows on which it would fail</summary>\n\n" + escape(PrecheckText) + "\n\n" +
+				block(strings.Join(m.Prechecks, ";\n")+";") + "\n</details>\n")
+		}
 		if details && len(m.Statements) > 0 {
 			b.WriteString("\n<details><summary>What each statement did</summary>\n\n")
 			for i, st := range m.Statements {

@@ -36,6 +36,7 @@ var page = template.Must(template.New("report").Funcs(template.FuncMap{
 	"facts":    Facts,
 	"mode":     Transaction,
 	"size":     func(m check.MigrationReport) string { return printable(FullSize(m)) },
+	"precheck": func() string { return PrecheckText },
 	"clean":    printable,
 	"trim":     func(s string) string { return strings.TrimRight(printable(s), "\n") },
 }).Parse(pageSource))

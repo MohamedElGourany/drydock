@@ -98,10 +98,19 @@ func writeMigration(w io.Writer, s style, r *check.Report, m check.MigrationRepo
 	if m.Reversal != nil && m.Reversal.Works && m.Reversal.SchemaSame && len(m.Reversal.LostValues) == 0 {
 		fmt.Fprintf(w, "\n  %s\n", wrap("The way back works: up, down and up again gave the same schema and the same data."+order(m.Reversal), 2, textWidth))
 	}
+	if len(m.Prechecks) > 0 {
+		fmt.Fprintf(w, "\n  %s\n\n", wrap(PrecheckText, 2, textWidth))
+		for _, q := range m.Prechecks {
+			fmt.Fprintf(w, "    %s;\n", printable(q))
+		}
+	}
 	for _, n := range m.Notes {
 		fmt.Fprintf(w, "\n  %s\n", wrap("Note: "+printable(n), 2, textWidth))
 	}
 }
+
+// PrecheckText comes before the queries for the real database.
+const PrecheckText = "The made-up rows meet what the migration demands. Real ones may not, and then it fails. These queries find them. Each reads a whole table, so run them on a replica:"
 
 func order(r *check.ReversalReport) string {
 	if len(r.OrderChanged) == 0 {

@@ -42,6 +42,9 @@ type Options struct {
 	MaxBlocking time.Duration
 	Queries     []string
 	Expressions map[string]string
+	// Repeats is how often each measurement is taken. The shortest time counts,
+	// since other work on the machine can only make it longer.
+	Repeats int
 	// WithoutAdvice leaves out the safer version.
 	WithoutAdvice bool
 
@@ -55,6 +58,7 @@ var DefaultSizes = []int64{1000, 20_000, 200_000}
 const (
 	DefaultMaxBlocking = 500 * time.Millisecond
 	DefaultAssumedRows = 1_000_000
+	defaultRepeats     = 3
 	// quietRows is for tables that the migration does not touch.
 	quietRows = 1000
 	// maxProbedTables keeps the number of sessions within reason.
@@ -83,6 +87,9 @@ func Run(ctx context.Context, srv *cluster.Server, opt Options) (*Report, error)
 	}
 	if opt.AssumedRows == 0 {
 		opt.AssumedRows = DefaultAssumedRows
+	}
+	if opt.Repeats == 0 {
+		opt.Repeats = defaultRepeats
 	}
 	if opt.Progress == nil {
 		opt.Progress = func(string) {}
@@ -305,6 +312,7 @@ func (j *job) discover() (plan observe.Plan, in *observe.Inspection, stop bool, 
 		}
 	}
 	j.future = in.After
+	j.report.Prechecks = prechecks(in.Before, in.After)
 	j.findTouched(in)
 	return plan, in, false, nil
 }
@@ -550,13 +558,9 @@ func (j *job) evaluate(parts []observe.Plan, say func(string)) (*evaluation, err
 	return ev, nil
 }
 
-// repeats is how often a measurement is taken. The shortest time counts, since
-// other work on the machine can only make it longer.
-const repeats = 3
-
 func (j *job) measure(ev *evaluation, b *base, digest bool) error {
 	best := make([]observe.Timing, len(ev.plan.Steps))
-	for i := range repeats {
+	for i := range j.opt.Repeats {
 		err := j.copyOf(b, func(d *cluster.Scratch) error {
 			timings, err := observe.Time(j.ctx, d, ev.plan)
 			if err != nil {
